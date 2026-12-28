@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: fecodas-app
+    runtime: python
+    plan: free
+    region: frankfurt
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.11"
+      - key: ENVIRONMENT
+        value: "production"
+      - key: FEDERATION_EMAIL
+        value: "contact.fecodas@gmail.com"
+      - key: SMTP_FROM_EMAIL
+        value: "contact.fecodas@gmail.com"
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: ENCRYPTION_KEY
+        generateValue: true
