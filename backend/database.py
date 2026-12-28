@@ -40,7 +40,11 @@ def run_lightweight_migrations():
     if not is_sqlite:
         return
     migrations = [
+        ("users", "validator_approved", "BOOLEAN NOT NULL DEFAULT 0"),
+        ("users", "validator_approved_by", "INTEGER"),
+        ("users", "validator_approved_at", "DATETIME"),
         ("member_profiles", "athlete_nickname", "VARCHAR(100)"),
+        ("member_profiles", "official_matricule", "VARCHAR(40)"),
         ("member_profiles", "request_national_license", "BOOLEAN NOT NULL DEFAULT 1"),
         ("member_profiles", "request_international_license", "BOOLEAN NOT NULL DEFAULT 0"),
         ("license_applications", "request_national_license", "BOOLEAN NOT NULL DEFAULT 1"),

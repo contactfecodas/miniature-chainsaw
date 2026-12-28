@@ -725,8 +725,12 @@ window.ViewsModules = {
         <div class="card">
           <div class="card-header">
             <div>
-              <div class="card-title">Base de Données Membres &amp; Contrôle d'Accès (RBAC)</div>
-              <div class="card-subtitle">4 catégories : Danseurs/Athlètes • Staff Technique &amp; Officiels • Staff Médical • Direction/Bureau Exécutif</div>
+              <div class="card-title">Base de Données Membres par Catégorie &amp; Habilitation Validateurs (RBAC)</div>
+              <div class="card-subtitle">Tout officiel qui valide des athlètes/licences doit d'abord être habilité par le Président ou Vice-Président</div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <a class="btn btn-success btn-sm" href="${API.downloadUrl('/api/members/export/excel')}" target="_blank">📊 Fichier Excel par Catégorie (.xlsx)</a>
+              <a class="btn btn-outline btn-sm" href="${API.downloadUrl('/api/members/export/csv')}" target="_blank">📄 Export CSV Complet</a>
             </div>
           </div>
 
@@ -738,13 +742,13 @@ window.ViewsModules = {
               <option value="staff_medical">Staff Médical</option>
               <option value="direction">Direction / Bureau Exécutif</option>
             </select>
-            <input class="form-control" id="m-search" placeholder="Nom, licence FEC-..., email, téléphone..." style="max-width:280px;" />
+            <input class="form-control" id="m-search" placeholder="Nom, surnom, licence FCD/..., matricule FCD-MAT-..., email..." style="max-width:340px;" />
           </div>
 
           <div class="table-wrap">
             <table class="data-table">
               <thead>
-                <tr><th>Membre</th><th>Catégorie &amp; Club</th><th>Disciplines / Fonction</th><th>Licence</th><th>Rôle &amp; Droits</th>${permissions.can_admin ? '<th>Gestion RBAC</th>' : ''}</tr>
+                <tr><th>Membre</th><th>Catégorie &amp; Club</th><th>Disciplines / Fonction</th><th>Licence / Matricule</th><th>Rôle &amp; Habilitation</th>${permissions.can_admin ? '<th>Gestion Présidence</th>' : ''}</tr>
               </thead>
               <tbody id="members-tbody"></tbody>
             </table>
@@ -757,7 +761,7 @@ window.ViewsModules = {
         const q = document.getElementById('m-search').value.trim().toLowerCase();
         const filtered = members.filter((m) => {
           if (cat && m.profile_category !== cat) return false;
-          if (q && !`${m.full_name} ${m.athlete_nickname || ''} ${m.email || ''} ${m.phone_primary || ''} ${m.license_number || ''} ${m.club_name || ''}`.toLowerCase().includes(q)) return false;
+          if (q && !`${m.full_name} ${m.athlete_nickname || ''} ${m.email || ''} ${m.phone_primary || ''} ${m.license_number || ''} ${m.official_matricule || ''} ${m.club_name || ''}`.toLowerCase().includes(q)) return false;
           return true;
         });
 
@@ -775,7 +779,8 @@ window.ViewsModules = {
               ${m.disciplines.map((d) => `<span class="badge badge-blue" style="margin:1px;">${esc(d.name)}</span>`).join('') || esc(m.federation_function || m.sub_category || '—')}
             </td>
             <td>
-              ${m.license_number ? `<b>${esc(m.license_number)}</b><br/>` : ''}
+              ${m.license_number ? `<div style="font-weight:800;font-size:0.8rem;color:var(--navy);">${esc(m.license_number)}</div>` : ''}
+              ${m.official_matricule ? `<div style="font-weight:800;font-size:0.78rem;color:var(--royal);">Mat: ${esc(m.official_matricule)}</div>` : ''}
               ${statusBadge(m.license_status)}
             </td>
             <td>
@@ -783,17 +788,23 @@ window.ViewsModules = {
               <span class="badge ${m.access_mode === 'read_only' ? 'badge-gold' : 'badge-green'}" style="margin-top:3px;">
                 ${m.access_mode === 'read_only' ? '🔒 Lecture seule' : '✏️ Lecture & Écriture'}
               </span>
+              ${m.role !== 'danseur' ? `<br/><span class="badge ${m.validator_approved ? 'badge-green' : 'badge-red'}" style="margin-top:3px;">${m.validator_approved ? '✓ Validateur Habilité' : '⏳ Non habilité (Prés/VP)'}</span>` : ''}
             </td>
             ${permissions.can_admin ? `
-              <td>
+              <td style="white-space:nowrap;">
                 <button class="btn btn-outline btn-sm" onclick='ViewsModules.openRoleModal(${JSON.stringify({
                   user_id: m.user_id,
                   name: m.full_name,
                   role: m.role,
                   access_mode: m.access_mode,
+                  validator_approved: m.validator_approved,
                   is_active: m.is_active,
                   managed_club_id: m.managed_club_id
-                })}, ${JSON.stringify(catalog.clubs)})'>Modifier droits</button>
+                })}, ${JSON.stringify(catalog.clubs)})'>Droits</button>
+                ${m.role !== 'danseur' && !['president', 'vice_president'].includes(m.role)
+                  ? `<button class="btn ${m.validator_approved ? 'btn-danger' : 'btn-success'} btn-sm" onclick="ViewsModules.toggleValidatorApproval(${m.user_id}, ${!m.validator_approved})">
+                      ${m.validator_approved ? 'Révoquer' : '✓ Habiliter'}
+                    </button>` : ''}
               </td>
             ` : ''}
           </tr>
@@ -843,6 +854,9 @@ window.ViewsModules = {
           </select>
         </div>
         <div class="form-group">
+          <label><input type="checkbox" name="validator_approved" ${target.validator_approved ? 'checked' : ''} /> <b>Validateur habilité par le Président / Vice-Président</b> (requis pour valider athlètes &amp; licences)</label>
+        </div>
+        <div class="form-group">
           <label><input type="checkbox" name="is_active" ${target.is_active ? 'checked' : ''} /> Compte actif</label>
         </div>
         <button class="btn btn-primary btn-block" type="submit">Appliquer les permissions RBAC</button>
@@ -852,22 +866,38 @@ window.ViewsModules = {
       e.preventDefault();
       const fd = new FormData(e.target);
       try {
-        await API.request(`/api/members/users/${target.user_id}/role`, {
+        const res = await API.request(`/api/members/users/${target.user_id}/role`, {
           method: 'PUT',
           body: JSON.stringify({
             role: fd.get('role'),
             access_mode: fd.get('access_mode'),
+            validator_approved: fd.get('validator_approved') === 'on',
             is_active: fd.get('is_active') === 'on',
             managed_club_id: fd.get('managed_club_id') ? parseInt(fd.get('managed_club_id'), 10) : null
           })
         });
         closeModal();
-        showToast('Droits mis à jour et consignés dans le journal d\'audit.', 'success');
+        showToast(`Droits mis à jour${res.official_matricule ? ' (Matricule : ' + res.official_matricule + ')' : ''}.`, 'success');
         this.renderMembers(document.getElementById('page-content'));
       } catch (err) {
         showToast(err.message, 'error');
       }
     };
+  },
+
+  async toggleValidatorApproval(userId, approved) {
+    try {
+      const res = await API.request(`/api/members/users/${userId}/approve-validator`, {
+        method: 'POST',
+        body: JSON.stringify({ approved })
+      });
+      showToast(approved
+        ? `Validateur habilité par la Présidence${res.official_matricule ? ' — ' + res.official_matricule : ''} !`
+        : 'Habilitation de validateur révoquée.', 'success');
+      this.renderMembers(document.getElementById('page-content'));
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
   },
 
   // ---------------------------------------------------------------------------

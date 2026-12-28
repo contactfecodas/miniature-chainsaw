@@ -1,7 +1,11 @@
+import base64
+import io
+import urllib.parse
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import List, Optional
 
+import qrcode
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session, joinedload
@@ -30,7 +34,8 @@ from backend.services.notifications import (
     send_email_notification,
     send_whatsapp_notification,
 )
-from backend.services.pdf_generator import generate_license_pdf
+from backend.services.numbering import ensure_official_matricule, next_athlete_license_number
+from backend.services.pdf_generator import generate_license_pdf, generate_member_card_pdf
 
 router = APIRouter(prefix="/api/licenses", tags=["Licences & Validation"])
 
@@ -177,8 +182,16 @@ def _notify_president_for_final_validation(db: Session, app: LicenseApplication,
 def _finalize_president_approval(db: Session, app: LicenseApplication, actor_id: Optional[int], actor_name: str, actor_role: str, comment: Optional[str], ip: Optional[str] = None):
     profile = app.profile
     now = datetime.now(timezone.utc)
-    lic_num = _next_license_number(db, app.season_year)
-    verify_url = f"{settings.APP_BASE_URL}/#/verify/{lic_num}"
+    reg_date = app.submitted_at.date() if app.submitted_at else now.date()
+
+    # Athletes get FCD/<DISC2>/<VILLE3>/<YYYYMMDD>-<NNNN>; Officials also get incremental FCD-MAT-XXXX
+    if profile.profile_category == "danseur":
+        lic_num = next_athlete_license_number(db, profile, reg_date=reg_date)
+    else:
+        lic_num = ensure_official_matricule(db, profile) or next_athlete_license_number(db, profile, reg_date=reg_date)
+
+    encoded_num = urllib.parse.quote(lic_num, safe="")
+    verify_url = f"{settings.APP_BASE_URL}/#/verify/{encoded_num}"
 
     app.status = "approved"
     app.president_validated_by = actor_id
@@ -468,7 +481,7 @@ def validate_by_coach(
     app_id: int,
     payload: ValidationDecisionRequest,
     request: Request,
-    user: User = Depends(require_roles("entraineur", "coach_national", "coach_adjoint", "directeur_technique", "directeur_technique_adjoint", "president", write_required=True)),
+    user: User = Depends(require_roles("entraineur", "coach_national", "coach_adjoint", "directeur_technique", "directeur_technique_adjoint", "president", write_required=True, validator_required=True)),
     db: Session = Depends(get_db),
 ):
     app = (
@@ -500,7 +513,7 @@ def validate_by_dt(
     app_id: int,
     payload: ValidationDecisionRequest,
     request: Request,
-    user: User = Depends(require_roles("directeur_technique", "directeur_technique_adjoint", "president", write_required=True)),
+    user: User = Depends(require_roles("directeur_technique", "directeur_technique_adjoint", "president", write_required=True, validator_required=True)),
     db: Session = Depends(get_db),
 ):
     app = (
@@ -594,7 +607,7 @@ def validate_by_sg(
     app_id: int,
     payload: ValidationDecisionRequest,
     request: Request,
-    user: User = Depends(require_roles("secretaire_general", "secretaire_general_adjoint", "president", write_required=True)),
+    user: User = Depends(require_roles("secretaire_general", "secretaire_general_adjoint", "president", write_required=True, validator_required=True)),
     db: Session = Depends(get_db),
 ):
     app = (
@@ -829,6 +842,95 @@ def execute_direct_validation_link(
     raise HTTPException(status_code=400, detail="Étape de validation inconnue.")
 
 
+@router.get("/my-card")
+def get_my_mobile_card(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Returns a complete offline-cacheable mobile digital card (License + Official Member Card + inline QR PNG)."""
+    profile = (
+        db.query(MemberProfile)
+        .options(joinedload(MemberProfile.disciplines), joinedload(MemberProfile.club), joinedload(MemberProfile.user))
+        .filter(MemberProfile.user_id == user.id)
+        .first()
+    )
+    if not profile:
+        raise HTTPException(status_code=404, detail="Profil introuvable.")
+
+    card_code = profile.license_number or profile.official_matricule or f"FCD-MEM-{profile.id:04d}"
+    encoded = urllib.parse.quote(card_code, safe="")
+    verify_url = f"{settings.APP_BASE_URL}/#/verify/{encoded}"
+
+    qr = qrcode.QRCode(version=2, box_size=8, border=2)
+    qr.add_data(verify_url)
+    qr.make(fit=True)
+    img = qr.make_image(fill_color="#0A2463", back_color="white")
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    qr_data_uri = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+    return {
+        "card_type": "official_member" if profile.profile_category != "danseur" else "athlete_license",
+        "card_code": card_code,
+        "license_number": profile.license_number,
+        "official_matricule": profile.official_matricule,
+        "license_status": profile.license_status,
+        "validator_approved": bool(user.validator_approved or user.role in ("president", "vice_president")),
+        "full_name": f"{profile.first_name} {profile.last_name}".strip(),
+        "athlete_nickname": profile.athlete_nickname,
+        "category": profile.profile_category,
+        "sub_category": profile.sub_category,
+        "role": user.role,
+        "function": profile.federation_function,
+        "club": profile.club.name if profile.club else "FECODAS Direct",
+        "city": profile.residence_city or (profile.club.city if profile.club else "RDC"),
+        "nationality": profile.nationality,
+        "disciplines": [d.name for d in (profile.disciplines or [])],
+        "level": profile.level,
+        "wdsf_license_id": profile.wdsf_license_id,
+        "request_national_license": bool(profile.request_national_license),
+        "request_international_license": bool(profile.request_international_license),
+        "valid_until": profile.license_valid_until.isoformat() if profile.license_valid_until else f"{datetime.now().year}-12-31",
+        "photo_url": f"/api/uploads/{profile.photo_path}" if profile.photo_path else None,
+        "verify_url": verify_url,
+        "qr_data_uri": qr_data_uri,
+        "pdf_url": "/api/licenses/my-card/pdf",
+    }
+
+
+@router.get("/my-card/pdf")
+def download_my_mobile_card_pdf(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    profile = (
+        db.query(MemberProfile)
+        .options(joinedload(MemberProfile.disciplines), joinedload(MemberProfile.club), joinedload(MemberProfile.user))
+        .filter(MemberProfile.user_id == user.id)
+        .first()
+    )
+    if not profile:
+        raise HTTPException(status_code=404, detail="Profil introuvable.")
+
+    approved_app = (
+        db.query(LicenseApplication)
+        .filter(LicenseApplication.profile_id == profile.id, LicenseApplication.status == "approved")
+        .order_by(LicenseApplication.president_validated_at.desc())
+        .first()
+    )
+    if approved_app and approved_app.license_number:
+        encoded = urllib.parse.quote(approved_app.license_number, safe="")
+        verify_url = approved_app.qr_verify_url or f"{settings.APP_BASE_URL}/#/verify/{encoded}"
+        fname = generate_license_pdf(profile, approved_app, verify_url)
+        approved_app.pdf_path = fname
+        db.commit()
+        filepath = GENERATED_PDFS_DIR / fname
+        safe_name = approved_app.license_number.replace("/", "_")
+        return FileResponse(str(filepath), media_type="application/pdf", filename=f"Licence_FECODAS_{safe_name}.pdf")
+
+    card_code = profile.official_matricule or profile.license_number or f"FCD-MEM-{profile.id:04d}"
+    encoded = urllib.parse.quote(card_code, safe="")
+    verify_url = f"{settings.APP_BASE_URL}/#/verify/{encoded}"
+    fname = generate_member_card_pdf(profile, verify_url, card_code)
+    filepath = GENERATED_PDFS_DIR / fname
+    safe_name = card_code.replace("/", "_")
+    return FileResponse(str(filepath), media_type="application/pdf", filename=f"Carte_Membre_FECODAS_{safe_name}.pdf")
+
+
 @router.get("/{app_id}/pdf")
 def download_license_pdf(
     app_id: int,
@@ -852,33 +954,42 @@ def download_license_pdf(
 
     filepath = GENERATED_PDFS_DIR / Path(app.pdf_path).name if app.pdf_path else None
     if not filepath or not filepath.exists():
-        verify_url = app.qr_verify_url or f"{settings.APP_BASE_URL}/#/verify/{app.license_number}"
+        encoded = urllib.parse.quote(app.license_number, safe="")
+        verify_url = app.qr_verify_url or f"{settings.APP_BASE_URL}/#/verify/{encoded}"
         fname = generate_license_pdf(app.profile, app, verify_url)
         app.pdf_path = fname
         db.commit()
         filepath = GENERATED_PDFS_DIR / fname
 
-    return FileResponse(str(filepath), media_type="application/pdf", filename=f"Licence_FECODAS_{app.license_number}.pdf")
+    safe_fname = str(app.license_number).replace("/", "_")
+    return FileResponse(str(filepath), media_type="application/pdf", filename=f"Licence_FECODAS_{safe_fname}.pdf")
 
 
-@router.get("/verify/{license_number}")
+@router.get("/verify/{license_number:path}")
 def verify_license_public(license_number: str, db: Session = Depends(get_db)):
-    """Public QR Code verification endpoint (no authentication required)."""
-    clean_num = license_number.strip().upper()
+    """Public QR Code verification endpoint for BOTH athlete licenses (FCD/BR/KIN/...) and official matricules (FCD-MAT-0001)."""
+    clean_num = urllib.parse.unquote(license_number).strip().upper()
     profile = (
         db.query(MemberProfile)
-        .options(joinedload(MemberProfile.disciplines), joinedload(MemberProfile.club))
-        .filter(MemberProfile.license_number == clean_num)
+        .options(joinedload(MemberProfile.disciplines), joinedload(MemberProfile.club), joinedload(MemberProfile.user))
+        .filter(
+            (MemberProfile.license_number == clean_num) | (MemberProfile.official_matricule == clean_num)
+        )
         .first()
     )
     if not profile:
-        return {"valid": False, "license_number": clean_num, "message": "Licence introuvable dans le registre officiel FECODAS."}
+        return {"valid": False, "license_number": clean_num, "message": "Licence ou matricule introuvable dans le registre officiel FECODAS."}
 
     today = date.today()
-    is_valid = profile.license_status == "approved" and (profile.license_valid_until is None or profile.license_valid_until >= today)
+    is_valid = (
+        (profile.license_status == "approved" or bool(profile.official_matricule))
+        and (profile.license_valid_until is None or profile.license_valid_until >= today)
+    )
     return {
         "valid": is_valid,
-        "license_number": profile.license_number,
+        "license_number": profile.license_number or profile.official_matricule,
+        "official_matricule": profile.official_matricule,
+        "validator_approved": bool(profile.user and (profile.user.validator_approved or profile.user.role in ("president", "vice_president"))),
         "status": "ACTIVE" if is_valid else "EXPIRÉE / INACTIVE",
         "full_name": f"{profile.first_name} {profile.last_name}".strip(),
         "athlete_nickname": profile.athlete_nickname,
@@ -886,6 +997,7 @@ def verify_license_public(license_number: str, db: Session = Depends(get_db)):
         "request_international_license": bool(profile.request_international_license),
         "category": profile.profile_category,
         "sub_category": profile.sub_category,
+        "function": profile.federation_function,
         "club": profile.club.name if profile.club else "FECODAS Direct",
         "disciplines": [d.name for d in (profile.disciplines or [])],
         "level": profile.level,

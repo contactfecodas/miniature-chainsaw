@@ -210,7 +210,18 @@ def require_write_access(user) -> None:
         )
 
 
-def require_roles(*allowed_roles: str, write_required: bool = False):
+def require_approved_validator(user) -> None:
+    """Any official who validates athletes or licenses must first be approved by the President or Vice-President."""
+    if user.role in ("president", "vice_president"):
+        return
+    if not getattr(user, "validator_approved", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Habilitation requise : vous devez d'abord être validé(e) par le Président ou le Vice-Président avant de pouvoir valider des athlètes ou des licences.",
+        )
+
+
+def require_roles(*allowed_roles: str, write_required: bool = False, validator_required: bool = False):
     def dependency(user=Depends(get_current_user)):
         if user.role not in allowed_roles:
             raise HTTPException(
@@ -219,6 +230,8 @@ def require_roles(*allowed_roles: str, write_required: bool = False):
             )
         if write_required:
             require_write_access(user)
+        if validator_required:
+            require_approved_validator(user)
         return user
 
     return dependency

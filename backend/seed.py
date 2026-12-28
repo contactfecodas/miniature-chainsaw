@@ -103,18 +103,45 @@ def seed_database(db: Session) -> None:
 
     # Check if users already seeded
     if db.query(User).count() > 0:
-        # Backfill nicknames on seeded demo dancers if still empty
+        # Backfill nicknames, validator approvals, and official matricules on existing DB seamlessly
         nick_map = {
             "danseur@fecodas.cd": "B-Boy FlashKin",
             "grace.latine@fecodas.cd": "Grace Latine",
+            "test@fecodas.cd": "B-Boy KinTest",
         }
         for mail, nick in nick_map.items():
             prof = db.query(MemberProfile).filter(MemberProfile.email == mail).first()
             if prof and not prof.athlete_nickname:
                 prof.athlete_nickname = nick
+
         direct_club = db.query(Club).filter(Club.is_federation_direct == True).first()
         if direct_club and direct_club.contact_email == "contact@fecodas.cd":
             direct_club.contact_email = settings.FEDERATION_EMAIL
+
+        # Ensure official matricule sequence starts at President = FCD-MAT-0001
+        pres_user = db.query(User).filter(User.role == "president").first()
+        ordered_official_roles = [
+            "president", "vice_president", "secretaire_general", "secretaire_general_adjoint",
+            "directeur_technique", "directeur_technique_adjoint", "tresorier",
+            "coach_national", "entraineur", "coach_adjoint", "staff_medical", "interprete", "observateur",
+        ]
+        mat_seq = db.query(LicenseSequence).filter(LicenseSequence.year == 0).first()
+        if not mat_seq:
+            mat_seq = LicenseSequence(year=0, last_number=0)
+            db.add(mat_seq)
+            db.flush()
+
+        for role_name in ordered_official_roles:
+            role_users = db.query(User).filter(User.role == role_name).order_by(User.id.asc()).all()
+            for ru in role_users:
+                if ru.role in ("president", "vice_president", "directeur_technique", "secretaire_general", "tresorier", "entraineur") and not ru.validator_approved:
+                    ru.validator_approved = True
+                    ru.validator_approved_by = pres_user.id if pres_user else ru.id
+                    ru.validator_approved_at = datetime.now(timezone.utc)
+                if ru.profile and not ru.profile.official_matricule and ru.profile.profile_category != "danseur":
+                    mat_seq.last_number += 1
+                    ru.profile.official_matricule = f"FCD-MAT-{mat_seq.last_number:04d}"
+
         db.commit()
         return
 
@@ -126,7 +153,8 @@ def seed_database(db: Session) -> None:
         email, phone, role, access_mode, category, sub_cat, first_name, last_name,
         gender="M", city="Kinshasa", club_name="FECODAS — Rattachement Direct",
         disc_codes=None, function=None, level=None, wdsf_id=None, id_num=None,
-        managed_club=None, managed_disc=None, license_num=None, license_status="none"
+        managed_club=None, managed_disc=None, license_num=None, license_status="none",
+        matricule=None, validator_approved=False, nickname=None
     ):
         u = User(
             email=email,
@@ -134,6 +162,8 @@ def seed_database(db: Session) -> None:
             password_hash=pw,
             role=role,
             access_mode=access_mode,
+            validator_approved=validator_approved,
+            validator_approved_at=datetime.now(timezone.utc) if validator_approved else None,
             managed_club_id=clubs[managed_club].id if managed_club and managed_club in clubs else None,
             managed_discipline_id=discs[managed_disc].id if managed_disc and managed_disc in discs else None,
         )
@@ -145,6 +175,7 @@ def seed_database(db: Session) -> None:
             sub_category=sub_cat,
             first_name=first_name,
             last_name=last_name,
+            athlete_nickname=nickname,
             gender=gender,
             birth_date=date(1996, 5, 14) if category == "danseur" else date(1982, 3, 22),
             birth_city=city,
@@ -167,8 +198,9 @@ def seed_database(db: Session) -> None:
             attachment_region=city,
             qualifications="Certification Fédérale FECODAS / WDSF" if category != "danseur" else None,
             license_number=license_num,
+            official_matricule=matricule,
             license_status=license_status,
-            license_valid_until=date(2026, 12, 31) if license_num else None,
+            license_valid_until=date(2026, 12, 31) if (license_num or matricule) else None,
         )
         if disc_codes:
             for code in disc_codes:
@@ -178,52 +210,59 @@ def seed_database(db: Session) -> None:
         db.flush()
         return u, p
 
-    # Official accounts (all use password Fecodas2026! in demo)
+    # Official accounts (incremental matricules starting from President = FCD-MAT-0001)
     u_pres, p_pres = make_user(
         "president@fecodas.cd", "+243810000001", "president", "read_write",
         "direction", "Président", "Jean-Marc", "Kabongo",
-        function="Président National FECODAS", license_num="FEC-2026-0001", license_status="approved"
+        function="Président National FECODAS", matricule="FCD-MAT-0001",
+        license_status="approved", validator_approved=True
     )
     u_dt, p_dt = make_user(
         "dt@fecodas.cd", "+243810000002", "directeur_technique", "read_write",
         "staff_technique", "Directeur Technique", "Patrick", "Mbuyi",
         disc_codes=["BREAKING", "HIPHOP", "LATINE"],
-        function="Directeur Technique National (DTN)", license_num="FEC-2026-0002", license_status="approved"
+        function="Directeur Technique National (DTN)", matricule="FCD-MAT-0002",
+        license_status="approved", validator_approved=True
     )
     u_sg, p_sg = make_user(
         "sg@fecodas.cd", "+243810000003", "secretaire_general", "read_write",
         "direction", "Secrétaire Général", "Chantal", "Lukusa", gender="F",
-        function="Secrétaire Général FECODAS", license_num="FEC-2026-0003", license_status="approved"
+        function="Secrétaire Général FECODAS", matricule="FCD-MAT-0003",
+        license_status="approved", validator_approved=True
     )
     u_tres, p_tres = make_user(
         "tresorier@fecodas.cd", "+243810000004", "tresorier", "read_write",
         "direction", "Trésorier", "Didier", "Kabila",
-        function="Trésorier Général", license_num="FEC-2026-0004", license_status="approved"
+        function="Trésorier Général", matricule="FCD-MAT-0004",
+        license_status="approved", validator_approved=True
     )
     u_coach, p_coach = make_user(
         "entraineur@fecodas.cd", "+243810000005", "entraineur", "read_write",
         "staff_technique", "Entraîneur", "Serge", "Tshibangu",
         club_name="Kinshasa Breaking Academy", disc_codes=["BREAKING", "HIPHOP"],
         function="Entraîneur Principal Breaking", managed_club="Kinshasa Breaking Academy",
-        managed_disc="BREAKING", license_num="FEC-2026-0005", license_status="approved"
+        managed_disc="BREAKING", matricule="FCD-MAT-0005",
+        license_status="approved", validator_approved=True
     )
     # Read-only official account (demonstrating lecture seule requirement!)
     make_user(
         "observateur@fecodas.cd", "+243810000006", "observateur", "read_only",
         "direction", "Représentant permanent", "Nadine", "Mputu", gender="F",
-        function="Représentante Permanente / Commission Juridique (Lecture seule)"
+        function="Représentante Permanente / Commission Juridique (Lecture seule)",
+        matricule="FCD-MAT-0006", license_status="approved", validator_approved=False
     )
 
-    # Demo dancers
+    # Demo dancers (new license format FCD/<DISC2>/<VILLE3>/<YYYYMMDD>-<NNNN>)
     u_d1, p_d1 = make_user(
         "danseur@fecodas.cd", "+243815551100", "danseur", "read_write",
-        "danseur", "Athlète", "Junior", "Kasongo",
+        "danseur", "Athlète", "Junior", "Kasongo", nickname="B-Boy FlashKin",
         club_name="Kinshasa Breaking Academy", disc_codes=["BREAKING", "HIPHOP"],
-        level="International", wdsf_id="MIN-10098421", license_num="FEC-2026-0006", license_status="approved"
+        level="International", wdsf_id="MIN-10098421",
+        license_num="FCD/BR/KIN/20260115-0001", license_status="approved"
     )
     u_d2, p_d2 = make_user(
         "grace.latine@fecodas.cd", "+243825552200", "danseur", "read_write",
-        "danseur", "Athlète", "Grâce", "Ilunga", gender="F",
+        "danseur", "Athlète", "Grâce", "Ilunga", gender="F", nickname="Grace Latine",
         club_name="Étoile Latine & Standard Gombe", disc_codes=["LATINE", "STANDARD", "SALSA"],
         level="Élite / National", license_status="pending_coach"
     )
@@ -237,32 +276,35 @@ def seed_database(db: Session) -> None:
     # Dedicated test dancer account (test@fecodas.cd / +243810002026 / Test2026!)
     u_test, p_test = make_user(
         "test@fecodas.cd", "+243810002026", "danseur", "read_write",
-        "danseur", "Athlète", "Alex", "Mbombo",
+        "danseur", "Athlète", "Alex", "Mbombo", nickname="B-Boy KinTest",
         club_name="Kinshasa Breaking Academy", disc_codes=["BREAKING", "HIPHOP"],
         level="Élite / National", license_status="none"
     )
     u_test.password_hash = hash_password("Test2026!")
-    p_test.athlete_nickname = "B-Boy KinTest"
     p_test.request_national_license = True
     p_test.request_international_license = True
 
-    # Sequence counter at 6 (since FEC-2026-0001..0006 exist)
-    db.add(LicenseSequence(year=2026, last_number=6))
+    # Sequence counters: year=0 for official matricules (6 issued), year=2026 for athlete licenses (1 issued)
+    db.add(LicenseSequence(year=0, last_number=6))
+    db.add(LicenseSequence(year=2026, last_number=1))
 
-    # Sample license applications (1 approved, 1 pending DT, 1 pending President)
+    # Sample license applications (1 approved, 1 pending Coach, 1 pending President)
     now = datetime.now(timezone.utc)
     db.add(LicenseApplication(
         profile_id=p_d1.id,
         season_year=2026,
         status="approved",
+        coach_reviewed_by=u_coach.id,
+        coach_reviewed_at=now - timedelta(days=11),
+        coach_comment="Niveau Breaking confirmé au club.",
         dt_validated_by=u_dt.id,
         dt_validated_at=now - timedelta(days=10),
         dt_comment="Niveau international Breaking confirmé, éligible WDSF.",
         president_validated_by=u_pres.id,
         president_validated_at=now - timedelta(days=9),
         president_comment="Approuvé pour la saison 2026.",
-        license_number="FEC-2026-0006",
-        qr_verify_url=f"{settings.APP_BASE_URL}/#/verify/FEC-2026-0006",
+        license_number="FCD/BR/KIN/20260115-0001",
+        qr_verify_url=f"{settings.APP_BASE_URL}/#/verify/FCD%2FBR%2FKIN%2F20260115-0001",
         submitted_at=now - timedelta(days=12),
     ))
     db.add(LicenseApplication(

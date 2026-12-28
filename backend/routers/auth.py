@@ -41,8 +41,10 @@ def _get_google_client_id(db: Session) -> str:
 def serialize_user_session(user: User, db: Session) -> dict:
     p = user.profile
     is_write = user.access_mode != "read_only"
+    is_validator_ok = (user.role in ("president", "vice_president")) or bool(user.validator_approved)
     permissions = {
         "can_write": is_write,
+        "validator_approved": is_validator_ok,
         "can_view_members": user.role in (
             "entraineur", "coach_national", "coach_adjoint",
             "directeur_technique", "directeur_technique_adjoint",
@@ -50,11 +52,11 @@ def serialize_user_session(user: User, db: Session) -> dict:
             "tresorier", "president", "vice_president",
             "observateur", "staff_medical", "interprete",
         ),
-        "can_validate_coach": is_write and user.role in ("entraineur", "coach_national", "coach_adjoint", "directeur_technique", "directeur_technique_adjoint", "president"),
-        "can_validate_dt": is_write and user.role in ("directeur_technique", "directeur_technique_adjoint", "president"),
-        "can_validate_sg": is_write and user.role in ("secretaire_general", "secretaire_general_adjoint", "president"),
+        "can_validate_coach": is_write and is_validator_ok and user.role in ("entraineur", "coach_national", "coach_adjoint", "directeur_technique", "directeur_technique_adjoint", "president"),
+        "can_validate_dt": is_write and is_validator_ok and user.role in ("directeur_technique", "directeur_technique_adjoint", "president"),
+        "can_validate_sg": is_write and is_validator_ok and user.role in ("secretaire_general", "secretaire_general_adjoint", "president"),
         "can_validate_president": is_write and user.role in ("president", "vice_president"),
-        "can_coach_review": is_write and user.role in ("entraineur", "coach_national", "coach_adjoint", "directeur_technique", "directeur_technique_adjoint", "president"),
+        "can_coach_review": is_write and is_validator_ok and user.role in ("entraineur", "coach_national", "coach_adjoint", "directeur_technique", "directeur_technique_adjoint", "president"),
         "can_manage_events": is_write and user.role in ("secretaire_general", "secretaire_general_adjoint", "directeur_technique", "directeur_technique_adjoint", "president", "vice_president"),
         "can_manage_finance": is_write and user.role in ("tresorier", "president", "vice_president"),
         "can_view_finance": user.role in ("tresorier", "president", "vice_president", "secretaire_general", "secretaire_general_adjoint", "observateur"),
@@ -69,6 +71,7 @@ def serialize_user_session(user: User, db: Session) -> dict:
             "phone": user.phone,
             "role": user.role,
             "access_mode": user.access_mode,
+            "validator_approved": is_validator_ok,
             "preferred_language": user.preferred_language,
             "is_active": user.is_active,
             "google_linked": bool(user.google_sub),
@@ -84,6 +87,7 @@ def serialize_user_session(user: User, db: Session) -> dict:
             "athlete_nickname": p.athlete_nickname,
             "photo_url": f"/api/uploads/{p.photo_path}" if p.photo_path else None,
             "license_number": p.license_number,
+            "official_matricule": p.official_matricule,
             "license_status": p.license_status,
             "license_valid_until": p.license_valid_until.isoformat() if p.license_valid_until else None,
             "request_national_license": p.request_national_license,

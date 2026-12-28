@@ -90,9 +90,15 @@ class ProfileUpdateRequest(BaseModel):
 class UserRoleUpdateRequest(BaseModel):
     role: str
     access_mode: str = "read_write"  # read_write | read_only
+    validator_approved: Optional[bool] = None
     is_active: bool = True
     managed_club_id: Optional[int] = None
     managed_discipline_id: Optional[int] = None
+
+
+class ValidatorApprovalRequest(BaseModel):
+    approved: bool = True
+    comment: Optional[str] = None
 
 
 class ClubCreateRequest(BaseModel):

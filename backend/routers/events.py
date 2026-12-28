@@ -259,7 +259,13 @@ def update_registration_status(
     reg_id: int,
     payload: RegistrationStatusUpdateRequest,
     request: Request,
-    user: User = Depends(require_roles("directeur_technique", "secretaire_general", "president", "vice_president", "entraineur", write_required=True)),
+    user: User = Depends(require_roles(
+        "directeur_technique", "directeur_technique_adjoint",
+        "secretaire_general", "secretaire_general_adjoint",
+        "president", "vice_president",
+        "entraineur", "coach_national", "coach_adjoint",
+        write_required=True, validator_required=True,
+    )),
     db: Session = Depends(get_db),
 ):
     reg = (

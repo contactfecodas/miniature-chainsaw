@@ -76,6 +76,7 @@ async function renderApp() {
 
   const navItems = [
     { id: 'dashboard', icon: '🏠', label: t('nav_dashboard'), show: true },
+    { id: 'card', icon: '📱', label: t('nav_card'), show: true },
     { id: 'profile', icon: '🪪', label: t('nav_profile'), show: true },
     { id: 'licenses', icon: '🏅', label: t('nav_licenses'), show: true },
     { id: 'events', icon: '📅', label: t('nav_events'), show: true },
@@ -164,6 +165,7 @@ async function renderApp() {
   const content = document.getElementById('page-content');
   switch (activeItem.id) {
     case 'dashboard': return ViewsCore.renderDashboard(content);
+    case 'card': return ViewsCore.renderMobileCard(content);
     case 'profile': return ViewsCore.renderProfile(content);
     case 'licenses': return ViewsCore.renderLicenses(content);
     case 'events': return ViewsModules.renderEvents(content, false);

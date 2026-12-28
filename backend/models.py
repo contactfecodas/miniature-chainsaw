@@ -72,6 +72,10 @@ class User(Base):
     role = Column(String(40), nullable=False, default="danseur")
     # Granular write vs read-only control (requested explicitly for Direction / CG / observers)
     access_mode = Column(String(20), nullable=False, default="read_write")  # read_write | read_only
+    # Validator habilitation: every official with validation rights must first be approved by President or Vice-President
+    validator_approved = Column(Boolean, default=False, nullable=False)
+    validator_approved_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    validator_approved_at = Column(DateTime, nullable=True)
     preferred_language = Column(String(5), nullable=False, default="fr")
     is_active = Column(Boolean, default=True, nullable=False)
 
@@ -138,9 +142,10 @@ class MemberProfile(Base):
     attachment_region = Column(String(120), nullable=True)
     qualifications = Column(Text, nullable=True)
 
-    # Licence officielle active (renseignée à la validation finale du Président)
-    license_number = Column(String(40), unique=True, index=True, nullable=True)
-    license_status = Column(String(30), nullable=False, default="none")  # none | draft | pending_dt | pending_sg | pending_president | approved | rejected
+    # Licence officielle active (athlètes) + Numéro Matricule incrémental (officiels, commençant par le Président)
+    license_number = Column(String(60), unique=True, index=True, nullable=True)
+    official_matricule = Column(String(40), unique=True, index=True, nullable=True)
+    license_status = Column(String(30), nullable=False, default="none")  # none | draft | pending_coach | pending_dt | pending_sg | pending_president | approved | rejected
     license_valid_until = Column(Date, nullable=True)
 
     updated_at = Column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
@@ -202,7 +207,7 @@ class LicenseApplication(Base):
     president_action_token = Column(Text, nullable=True)
 
     # Generated official license
-    license_number = Column(String(40), unique=True, nullable=True, index=True)
+    license_number = Column(String(60), unique=True, nullable=True, index=True)
     pdf_path = Column(String(255), nullable=True)
     qr_verify_url = Column(String(255), nullable=True)
 

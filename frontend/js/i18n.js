@@ -4,6 +4,7 @@ window.FECODAS_I18N = {
     fr: {
       app_subtitle: 'Fédération Congolaise de Danses Sportives • Affiliée WDSF',
       nav_dashboard: 'Tableau de bord',
+      nav_card: 'Ma Carte Mobile',
       nav_profile: 'Mon Profil',
       nav_licenses: 'Licences & Validations',
       nav_events: 'Compétitions & Calendrier',
@@ -45,6 +46,7 @@ window.FECODAS_I18N = {
     en: {
       app_subtitle: 'Congolese DanceSport Federation • WDSF Member',
       nav_dashboard: 'Dashboard',
+      nav_card: 'Mobile Card',
       nav_profile: 'My Profile',
       nav_licenses: 'Licenses & Approvals',
       nav_events: 'Competitions & Calendar',

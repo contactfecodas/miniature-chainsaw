@@ -37,7 +37,8 @@ def _make_qr_reader(data: str) -> ImageReader:
 
 def generate_license_pdf(profile, application, verify_url: str) -> str:
     """Generates the official FECODAS/WDSF Federal License PDF with QR code & photo."""
-    filename = f"licence_{application.license_number}.pdf"
+    safe_code = str(application.license_number).replace("/", "_").replace(" ", "_")
+    filename = f"licence_{safe_code}.pdf"
     filepath = GENERATED_PDFS_DIR / filename
 
     c = canvas.Canvas(str(filepath), pagesize=A4)
@@ -220,6 +221,113 @@ def generate_license_pdf(profile, application, verify_url: str) -> str:
     c.drawString(20 * mm, 18 * mm, f"Vérification officielle en ligne : {verify_url}")
     c.drawString(20 * mm, 13 * mm, "FECODAS — Fédération Congolaise de Danses Sportives | Kinshasa, RDC | Contact : contact.fecodas@gmail.com")
 
+    c.showPage()
+    c.save()
+    return filename
+
+
+def generate_member_card_pdf(profile, verify_url: str, card_code: str) -> str:
+    """Generates an official FECODAS Member / Official Card PDF with Matricule & QR Code."""
+    safe_code = str(card_code).replace("/", "_").replace(" ", "_")
+    filename = f"carte_membre_{safe_code}.pdf"
+    filepath = GENERATED_PDFS_DIR / filename
+
+    c = canvas.Canvas(str(filepath), pagesize=A4)
+    w, h = A4
+
+    c.setFillColor(NAVY)
+    c.rect(0, h - 42 * mm, w, 42 * mm, fill=1, stroke=0)
+    c.setFillColor(GOLD)
+    c.rect(0, h - 44 * mm, w, 2.5 * mm, fill=1, stroke=0)
+    c.setFillColor(RED)
+    c.rect(0, h - 45.5 * mm, w, 1.5 * mm, fill=1, stroke=0)
+
+    c.setFillColor(colors.white)
+    c.setFont("Helvetica-Bold", 20)
+    c.drawString(20 * mm, h - 18 * mm, "FECODAS")
+    c.setFont("Helvetica", 10.5)
+    c.drawString(20 * mm, h - 25 * mm, "Fédération Congolaise de Danses Sportives — Affiliée WDSF")
+    c.setFillColor(GOLD)
+    c.setFont("Helvetica-Bold", 13)
+    c.drawRightString(w - 20 * mm, h - 18 * mm, "CARTE OFFICIELLE DE MEMBRE")
+    c.setFont("Helvetica-Bold", 11)
+    c.drawRightString(w - 20 * mm, h - 27 * mm, f"MATRICULE : {card_code}")
+
+    card_top = h - 58 * mm
+    card_h = 118 * mm
+    c.setFillColor(LIGHT_BG)
+    c.setStrokeColor(NAVY)
+    c.setLineWidth(1.2)
+    c.roundRect(18 * mm, card_top - card_h, w - 36 * mm, card_h, 5 * mm, fill=1, stroke=1)
+
+    photo_x, photo_y, photo_w, photo_h = 25 * mm, card_top - 52 * mm, 38 * mm, 44 * mm
+    c.setFillColor(colors.white)
+    c.setStrokeColor(GOLD)
+    c.rect(photo_x, photo_y, photo_w, photo_h, fill=1, stroke=1)
+    drawn = False
+    if profile.photo_path:
+        p_file = UPLOADS_DIR / Path(profile.photo_path).name
+        if p_file.exists():
+            try:
+                c.drawImage(str(p_file), photo_x + 1, photo_y + 1, width=photo_w - 2, height=photo_h - 2, preserveAspectRatio=True, anchor="c")
+                drawn = True
+            except Exception:
+                drawn = False
+    if not drawn:
+        c.setFillColor(NAVY)
+        c.setFont("Helvetica-Bold", 20)
+        initials = ((profile.first_name[:1] if profile.first_name else "") + (profile.last_name[:1] if profile.last_name else "")).upper() or "FC"
+        c.drawCentredString(photo_x + photo_w / 2, photo_y + photo_h / 2 - 6, initials)
+
+    info_x = 70 * mm
+    y = card_top - 15 * mm
+    c.setFillColor(NAVY)
+    c.setFont("Helvetica-Bold", 16)
+    full_name = f"{profile.last_name.upper()} {profile.first_name}".strip()
+    if getattr(profile, "athlete_nickname", None):
+        full_name += f' "{profile.athlete_nickname}"'
+    c.drawString(info_x, y, full_name[:44])
+
+    cat_map = {
+        "danseur": "Danseur / Athlète",
+        "staff_technique": "Staff Technique & Officiel",
+        "staff_medical": "Staff Médical",
+        "direction": "Direction / Bureau Exécutif",
+    }
+    y -= 8 * mm
+    c.setFillColor(ROYAL)
+    c.setFont("Helvetica-Bold", 10.5)
+    c.drawString(info_x, y, f"{cat_map.get(profile.profile_category, profile.profile_category)} — {profile.sub_category or ''}")
+
+    val_ok = bool(profile.user and (profile.user.validator_approved or profile.user.role in ("president", "vice_president")))
+    rows = [
+        ("Matricule / Code :", card_code),
+        ("Fonction :", profile.federation_function or profile.sub_category or "Membre affilié"),
+        ("Club / Région :", profile.club.name if profile.club else (profile.attachment_region or "FECODAS Direct")),
+        ("Ville / Pays :", f"{profile.residence_city or 'Kinshasa'} ({profile.nationality or 'RDC'})"),
+        ("Habilitation :", "Validateur Habilité (Présidence)" if val_ok else "Membre / Consultation"),
+        ("Validité :", profile.license_valid_until.strftime("%d/%m/%Y") if profile.license_valid_until else f"31/12/{datetime.now().year}"),
+    ]
+    y -= 10 * mm
+    for lbl, val in rows:
+        c.setFillColor(MUTED)
+        c.setFont("Helvetica-Bold", 9)
+        c.drawString(info_x, y, lbl)
+        c.setFillColor(SLATE)
+        c.setFont("Helvetica", 9.5)
+        c.drawString(info_x + 34 * mm, y, str(val)[:50])
+        y -= 7 * mm
+
+    qr_reader = _make_qr_reader(verify_url)
+    c.drawImage(qr_reader, photo_x + 2 * mm, card_top - card_h + 15 * mm, width=34 * mm, height=34 * mm)
+    c.setFillColor(MUTED)
+    c.setFont("Helvetica", 7.5)
+    c.drawCentredString(photo_x + 19 * mm, card_top - card_h + 10 * mm, "QR de vérification FECODAS")
+
+    c.setFillColor(MUTED)
+    c.setFont("Helvetica", 8)
+    c.drawString(20 * mm, 18 * mm, f"Vérification officielle en ligne : {verify_url}")
+    c.drawString(20 * mm, 13 * mm, "FECODAS — Fédération Congolaise de Danses Sportives | Kinshasa, RDC | Contact : contact.fecodas@gmail.com")
     c.showPage()
     c.save()
     return filename

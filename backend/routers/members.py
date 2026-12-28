@@ -1,12 +1,22 @@
+import csv
+import io
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import Response
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill
 from sqlalchemy.orm import Session, joinedload
 
 from backend.database import get_db
 from backend.models import AuditLog, Club, Discipline, MemberProfile, User
-from backend.schemas import ClubCreateRequest, ProfileUpdateRequest, UserRoleUpdateRequest
+from backend.schemas import (
+    ClubCreateRequest,
+    ProfileUpdateRequest,
+    UserRoleUpdateRequest,
+    ValidatorApprovalRequest,
+)
 from backend.security import (
     decrypt_text,
     encrypt_text,
@@ -17,6 +27,8 @@ from backend.security import (
     require_roles,
     require_write_access,
 )
+from backend.services.notifications import notify_member
+from backend.services.numbering import ensure_official_matricule
 from backend.services.storage import (
     load_encrypted_id_document,
     save_compressed_image,
@@ -96,6 +108,8 @@ def serialize_profile(p: MemberProfile, include_full_id: bool = False) -> dict:
         "user_id": p.user_id,
         "role": p.user.role if p.user else None,
         "access_mode": p.user.access_mode if p.user else "read_write",
+        "validator_approved": bool(p.user.validator_approved or p.user.role in ("president", "vice_president")) if p.user else False,
+        "validator_approved_at": p.user.validator_approved_at.isoformat() if (p.user and p.user.validator_approved_at) else None,
         "is_active": p.user.is_active if p.user else True,
         "profile_category": p.profile_category,
         "sub_category": p.sub_category,
@@ -135,6 +149,7 @@ def serialize_profile(p: MemberProfile, include_full_id: bool = False) -> dict:
         "attachment_region": p.attachment_region,
         "qualifications": p.qualifications,
         "license_number": p.license_number,
+        "official_matricule": p.official_matricule,
         "license_status": p.license_status,
         "license_valid_until": p.license_valid_until.isoformat() if p.license_valid_until else None,
         "managed_club_id": p.user.managed_club_id if p.user else None,
@@ -435,6 +450,25 @@ def update_user_role(
     target.managed_club_id = payload.managed_club_id
     target.managed_discipline_id = payload.managed_discipline_id
 
+    if payload.role in ("president", "vice_president"):
+        target.validator_approved = True
+        target.validator_approved_by = admin.id
+        target.validator_approved_at = datetime.now(timezone.utc)
+    elif payload.validator_approved is not None:
+        target.validator_approved = payload.validator_approved
+        target.validator_approved_by = admin.id if payload.validator_approved else None
+        target.validator_approved_at = datetime.now(timezone.utc) if payload.validator_approved else None
+
+    # Automatically assign incremental official matricule (FCD-MAT-XXXX) if promoted to an official role
+    matricule = None
+    if target.profile and payload.role != "danseur":
+        if target.profile.profile_category == "danseur":
+            target.profile.profile_category = (
+                "staff_medical" if payload.role == "staff_medical"
+                else ("direction" if payload.role in ("president", "vice_president", "secretaire_general", "secretaire_general_adjoint", "tresorier", "observateur") else "staff_technique")
+            )
+        matricule = ensure_official_matricule(db, target.profile)
+
     db.add(AuditLog(
         actor_user_id=admin.id,
         actor_name=f"{admin.profile.first_name} {admin.profile.last_name}" if admin.profile else "Président",
@@ -442,7 +476,7 @@ def update_user_role(
         action="RBAC_ROLE_UPDATED",
         target_type="user",
         target_id=str(target.id),
-        details=f"Changement droits : {old_role} ({old_mode}) → {target.role} ({target.access_mode}), actif={target.is_active}.",
+        details=f"Changement droits : {old_role} ({old_mode}) → {target.role} ({target.access_mode}), validateur_habilité={target.validator_approved}, matricule={matricule or '—'}, actif={target.is_active}.",
         ip_address=request.client.host if request.client else None,
     ))
     db.commit()
@@ -450,5 +484,216 @@ def update_user_role(
         "user_id": target.id,
         "role": target.role,
         "access_mode": target.access_mode,
+        "validator_approved": target.validator_approved,
+        "official_matricule": matricule,
         "is_active": target.is_active,
     }
+
+
+@router.post("/users/{user_id}/approve-validator")
+def approve_validator(
+    user_id: int,
+    payload: ValidatorApprovalRequest,
+    request: Request,
+    admin: User = Depends(require_roles("president", "vice_president", write_required=True)),
+    db: Session = Depends(get_db),
+):
+    """President or Vice-President approves (or revokes) an official's right to validate athletes & licenses."""
+    target = db.query(User).options(joinedload(User.profile)).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="Utilisateur introuvable.")
+
+    target.validator_approved = payload.approved
+    target.validator_approved_by = admin.id if payload.approved else None
+    target.validator_approved_at = datetime.now(timezone.utc) if payload.approved else None
+
+    matricule = None
+    if payload.approved and target.profile and target.role != "danseur":
+        matricule = ensure_official_matricule(db, target.profile)
+
+    if target.profile:
+        msg = (
+            f"Bonjour {target.profile.first_name}, le {admin.role.replace('_', ' ')} vous a HABILITÉ(E) comme validateur officiel FECODAS"
+            f"{' (Matricule officiel : ' + matricule + ')' if matricule else ''}. Vous pouvez désormais valider les athlètes et demandes de licence selon votre rôle."
+            if payload.approved
+            else f"Bonjour {target.profile.first_name}, votre habilitation de validateur FECODAS a été suspendue par la Présidence. {payload.comment or ''}"
+        )
+        notify_member(
+            db, target.profile,
+            "[FECODAS] Habilitation de validateur officiel",
+            msg,
+            related_entity=f"validator:{target.id}",
+        )
+
+    db.add(AuditLog(
+        actor_user_id=admin.id,
+        actor_name=f"{admin.profile.first_name} {admin.profile.last_name}" if admin.profile else "Président",
+        actor_role=admin.role,
+        action="VALIDATOR_APPROVED" if payload.approved else "VALIDATOR_REVOKED",
+        target_type="user",
+        target_id=str(target.id),
+        details=f"Habilitation validateur={payload.approved} (matricule={matricule or '—'}). Note : {payload.comment or '—'}",
+        ip_address=request.client.host if request.client else None,
+    ))
+    db.commit()
+    return {
+        "user_id": target.id,
+        "validator_approved": target.validator_approved,
+        "official_matricule": matricule,
+    }
+
+
+MEMBER_EXPORT_HEADERS = [
+    "ID", "N° Licence Athlète", "N° Matricule Officiel", "Statut Licence", "Validité",
+    "Catégorie", "Sous-catégorie", "Rôle RBAC", "Droits", "Validateur Habilité (Prés/VP)",
+    "Nom", "Prénom(s)", "Surnom Athlète", "Sexe", "Date Naissance", "Ville Naissance",
+    "Nationalité", "Type Pièce ID", "N° Pièce ID", "Scan ID fourni",
+    "Ville Résidence", "Adresse Physique", "Email", "Téléphone", "WhatsApp", "Canal Réponse",
+    "Facebook", "TikTok", "Instagram",
+    "Club / Groupe", "Discipline(s)", "Niveau", "Classement National", "Année Classement",
+    "Sélection Internationale", "ID WDSF", "Licence Nationale", "Licence Internationale WDSF",
+    "Fonction Fédérale", "Région Rattachement", "Qualifications / Diplômes", "Dernière MAJ",
+]
+
+
+def _profile_to_export_row(p: MemberProfile, full_id: bool) -> list:
+    plain_id = decrypt_text(p.id_doc_number_encrypted)
+    id_val = plain_id if full_id else mask_id_number(plain_id)
+    u = p.user
+    val_ok = bool(u and (u.validator_approved or u.role in ("president", "vice_president")))
+    return [
+        p.id,
+        p.license_number or "",
+        p.official_matricule or "",
+        p.license_status or "",
+        p.license_valid_until.isoformat() if p.license_valid_until else "",
+        p.profile_category or "",
+        p.sub_category or "",
+        u.role if u else "",
+        u.access_mode if u else "",
+        "Oui" if val_ok else "Non",
+        p.last_name or "",
+        p.first_name or "",
+        p.athlete_nickname or "",
+        p.gender or "",
+        p.birth_date.isoformat() if p.birth_date else "",
+        p.birth_city or "",
+        p.nationality or "",
+        p.id_doc_type or "",
+        id_val or "",
+        "Oui" if p.id_doc_file_path else "Non",
+        p.residence_city or "",
+        p.physical_address or "",
+        p.email or (u.email if u else "") or "",
+        p.phone_primary or (u.phone if u else "") or "",
+        p.whatsapp_number or "",
+        p.notification_channel or "",
+        p.facebook_handle or "",
+        p.tiktok_handle or "",
+        p.instagram_handle or "",
+        p.club.name if p.club else "FECODAS Direct",
+        ", ".join(d.name for d in (p.disciplines or [])),
+        p.level or "",
+        p.national_ranking or "",
+        p.ranking_year or "",
+        "Oui" if p.international_selection else "Non",
+        p.wdsf_license_id or "",
+        "Oui" if p.request_national_license else "Non",
+        "Oui" if p.request_international_license else "Non",
+        p.federation_function or "",
+        p.attachment_region or "",
+        p.qualifications or "",
+        p.updated_at.strftime("%Y-%m-%d %H:%M") if p.updated_at else "",
+    ]
+
+
+@router.get("/export/excel")
+def export_members_excel_by_category(
+    user: User = Depends(require_roles(
+        "president", "vice_president", "secretaire_general", "secretaire_general_adjoint",
+        "directeur_technique", "directeur_technique_adjoint", "tresorier", "observateur",
+    )),
+    db: Session = Depends(get_db),
+):
+    """Generates a complete multi-sheet Excel workbook grouped by category with every member field."""
+    profiles = (
+        db.query(MemberProfile)
+        .options(joinedload(MemberProfile.disciplines), joinedload(MemberProfile.club), joinedload(MemberProfile.user))
+        .order_by(MemberProfile.profile_category.asc(), MemberProfile.official_matricule.asc(), MemberProfile.last_name.asc())
+        .all()
+    )
+    full_id = user.role in ("president", "vice_president", "secretaire_general", "directeur_technique")
+
+    wb = Workbook()
+    header_fill = PatternFill(start_color="0A2463", end_color="0A2463", fill_type="solid")
+    header_font = Font(color="FFFFFF", bold=True)
+
+    # Sheet 1: Synthèse
+    ws_sum = wb.active
+    ws_sum.title = "Synthèse"
+    ws_sum.append(["Catégorie Fédérale FECODAS", "Effectif Total", "Licences / Cartes Actives", "Validateurs Habilités"])
+    for cell in ws_sum[1]:
+        cell.fill = header_fill
+        cell.font = header_font
+
+    buckets = [
+        ("danseur", "Danseurs_Athletes", "Danseurs / Athlètes"),
+        ("staff_technique", "Staff_Technique", "Staff Technique & Officiels"),
+        ("staff_medical", "Staff_Medical", "Staff Médical"),
+        ("direction", "Direction_Bureau", "Direction / Bureau Exécutif"),
+    ]
+    for cat_key, sheet_name, label in buckets:
+        items = [p for p in profiles if p.profile_category == cat_key]
+        active_cnt = sum(1 for p in items if p.license_status == "approved" or p.official_matricule)
+        val_cnt = sum(1 for p in items if p.user and (p.user.validator_approved or p.user.role in ("president", "vice_president")))
+        ws_sum.append([label, len(items), active_cnt, val_cnt])
+
+        ws = wb.create_sheet(sheet_name)
+        ws.append(MEMBER_EXPORT_HEADERS)
+        ws.freeze_panes = "A2"
+        for cell in ws[1]:
+            cell.fill = header_fill
+            cell.font = header_font
+        for p in items:
+            ws.append(_profile_to_export_row(p, full_id=full_id))
+
+    ws_sum.append(["TOTAL FÉDÉRATION", len(profiles), sum(1 for p in profiles if p.license_status == "approved" or p.official_matricule), ""])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="FECODAS_Fichier_Membres_Par_Categorie.xlsx"'},
+    )
+
+
+@router.get("/export/csv")
+def export_members_csv(
+    category: Optional[str] = None,
+    user: User = Depends(require_roles(
+        "president", "vice_president", "secretaire_general", "secretaire_general_adjoint",
+        "directeur_technique", "directeur_technique_adjoint", "tresorier", "observateur",
+    )),
+    db: Session = Depends(get_db),
+):
+    query = db.query(MemberProfile).options(
+        joinedload(MemberProfile.disciplines), joinedload(MemberProfile.club), joinedload(MemberProfile.user)
+    )
+    if category:
+        query = query.filter(MemberProfile.profile_category == category)
+    profiles = query.order_by(MemberProfile.profile_category.asc(), MemberProfile.last_name.asc()).all()
+    full_id = user.role in ("president", "vice_president", "secretaire_general", "directeur_technique")
+
+    out = io.StringIO()
+    writer = csv.writer(out, delimiter=";")
+    writer.writerow(MEMBER_EXPORT_HEADERS)
+    for p in profiles:
+        writer.writerow(_profile_to_export_row(p, full_id=full_id))
+
+    suffix = f"_{category}" if category else "_complet"
+    return Response(
+        content=out.getvalue().encode("utf-8-sig"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="FECODAS_Membres{suffix}.csv"'},
+    )

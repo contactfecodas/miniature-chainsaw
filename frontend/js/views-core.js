@@ -122,7 +122,7 @@ window.ViewsCore = {
 
           <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:14px;font-size:0.78rem;">
             <a href="#/public-calendar" style="color:var(--royal);font-weight:700;">Calendrier Public</a>
-            <a href="#/verify/FEC-2026-0006" style="color:var(--royal);font-weight:700;">Vérifier licence (QR)</a>
+            <a href="#/verify/FCD-MAT-0001" style="color:var(--royal);font-weight:700;">Vérifier carte / licence (QR)</a>
             <a href="https://www.worlddancesport.org/" target="_blank" rel="noopener" style="color:var(--navy);font-weight:700;">🌐 Infos WDSF</a>
             <a href="https://www.worlddancesport.org/Calendar/Competition" target="_blank" rel="noopener" style="color:var(--navy);font-weight:700;">🗓️ Calendrier WDSF</a>
           </div>
@@ -373,6 +373,8 @@ window.ViewsCore = {
 
       container.innerHTML = `
         ${!permissions.can_write ? `<div class="alert alert-warn">🔒 <b>${esc(t('read_only_badge'))}</b> : ${esc(t('read_only_notice'))}</div>` : ''}
+        ${isOfficial && permissions.can_write && !permissions.validator_approved && !['observateur', 'interprete', 'staff_medical'].includes(user.role)
+          ? `<div class="alert alert-danger">⚠️ <b>Habilitation en attente :</b> votre compte officiel doit d'abord être <b>validé par le Président ou le Vice-Président</b> avant de pouvoir valider des athlètes ou des licences.</div>` : ''}
 
         <div class="grid-4" style="margin-bottom:18px;">
           <div class="kpi-card">
@@ -424,7 +426,8 @@ window.ViewsCore = {
                     ${esc(profile.first_name)} ${esc(profile.last_name)}
                     ${profile.athlete_nickname ? `<span style="font-size:0.86rem;color:#FDE68A;font-weight:700;"> « ${esc(profile.athlete_nickname)} »</span>` : ''}
                   </div>
-                  <div class="license-num">${esc(profile.license_number || 'LICENCE EN ATTENTE')}</div>
+                  <div class="license-num">${esc(profile.license_number || profile.official_matricule || 'LICENCE EN ATTENTE')}</div>
+                  ${profile.official_matricule && profile.license_number ? `<div style="font-size:0.78rem;color:#FDE68A;">Matricule Officiel : ${esc(profile.official_matricule)}</div>` : ''}
                   <div style="font-size:0.78rem;color:#CBD5E1;margin-top:2px;">
                     ${profile.disciplines.map((d) => d.name).join(', ') || 'Complétez vos disciplines'}
                   </div>
@@ -433,10 +436,11 @@ window.ViewsCore = {
             </div>
 
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">
+              <button class="btn btn-royal btn-sm" onclick="navigate('card')">📱 Ma Carte Mobile (QR &amp; Hors-ligne)</button>
               <button class="btn btn-primary btn-sm" onclick="navigate('profile')">Compléter mon profil</button>
               <button class="btn btn-gold btn-sm" onclick="navigate('licenses')">Demander / Suivre ma licence</button>
-              ${myOwnApproved ? `<a class="btn btn-success btn-sm" href="${API.downloadUrl('/api/licenses/' + myOwnApproved.id + '/pdf')}" target="_blank">Télécharger PDF + QR</a>` : ''}
-              ${profile.license_number ? `<a class="btn btn-outline btn-sm" href="#/verify/${esc(profile.license_number)}">Page vérif. QR</a>` : ''}
+              ${myOwnApproved ? `<a class="btn btn-success btn-sm" href="${API.downloadUrl('/api/licenses/' + myOwnApproved.id + '/pdf')}" target="_blank">PDF Officiel</a>` : ''}
+              ${(profile.license_number || profile.official_matricule) ? `<a class="btn btn-outline btn-sm" href="#/verify/${encodeURIComponent(profile.license_number || profile.official_matricule)}">Vérif. QR</a>` : ''}
             </div>
           </div>
 
@@ -959,7 +963,7 @@ window.ViewsCore = {
 
                 <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
                   ${a.pdf_url ? `<a class="btn btn-success btn-sm" href="${API.downloadUrl(a.pdf_url)}" target="_blank">📄 Télécharger Licence PDF + QR</a>` : ''}
-                  ${a.license_number ? `<a class="btn btn-outline btn-sm" href="#/verify/${esc(a.license_number)}">🔍 Vérifier QR</a>` : ''}
+                  ${a.license_number ? `<a class="btn btn-outline btn-sm" href="#/verify/${encodeURIComponent(a.license_number)}">🔍 Vérifier QR</a>` : ''}
                   ${a.has_id_scan && ['president','vice_president','secretaire_general','secretaire_general_adjoint','directeur_technique','directeur_technique_adjoint'].includes(user.role)
                     ? `<a class="btn btn-outline btn-sm" href="${API.downloadUrl('/api/members/' + a.profile_id + '/id-document')}" target="_blank">🪪 Voir pièce ID chiffrée</a>` : ''}
 
@@ -1260,5 +1264,179 @@ window.ViewsCore = {
     } catch (err) {
       root.innerHTML = `<div class="auth-wrapper"><div class="auth-card"><div class="alert alert-danger">${esc(err.message)}</div></div></div>`;
     }
+  },
+
+  // ---------------------------------------------------------------------------
+  // 7. MOBILE DIGITAL LICENSE & MEMBER CARD WALLET (Offline-ready + PNG Gallery + PDF + QR)
+  // ---------------------------------------------------------------------------
+  async renderMobileCard(container) {
+    container.innerHTML = `<div class="card">Chargement de votre carte mobile FECODAS...</div>`;
+    let card = null;
+    let fromCache = false;
+    try {
+      card = await API.request('/api/licenses/my-card');
+      localStorage.setItem('fecodas_offline_card', JSON.stringify(card));
+    } catch (err) {
+      const cached = localStorage.getItem('fecodas_offline_card');
+      if (cached) {
+        card = JSON.parse(cached);
+        fromCache = true;
+      } else {
+        container.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`;
+        return;
+      }
+    }
+
+    const isOfficial = card.card_type === 'official_member';
+    const titleLabel = isOfficial ? 'CARTE OFFICIELLE DE MEMBRE' : 'LICENCE FÉDÉRALE ATHLÈTE';
+    const codeLabel = isOfficial ? 'Matricule Officiel' : 'N° Licence FECODAS';
+
+    container.innerHTML = `
+      ${fromCache ? `<div class="alert alert-warn">📴 Mode hors-ligne : affichage de votre carte enregistrée en mémoire locale du téléphone.</div>` : ''}
+
+      <div style="max-width:460px;margin:0 auto;">
+        <div class="license-visual" id="mobile-wallet-card" style="padding:22px;box-shadow:var(--shadow-lg);">
+          <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid rgba(255,255,255,0.18);padding-bottom:10px;margin-bottom:14px;">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <img src="/static/icons/fecodas-logo.svg" style="width:36px;height:36px;border-radius:8px;" alt="FECODAS" />
+              <div>
+                <div style="font-size:0.72rem;color:#FDE68A;font-weight:800;letter-spacing:0.6px;">${titleLabel}</div>
+                <div style="font-size:0.7rem;color:#CBD5E1;">FECODAS • WDSF RD CONGO</div>
+              </div>
+            </div>
+            <span class="badge ${card.license_status === 'approved' || card.official_matricule ? 'badge-green' : 'badge-gold'}">
+              ${card.license_status === 'approved' || card.official_matricule ? '✓ ACTIVE' : esc(card.license_status)}
+            </span>
+          </div>
+
+          <div style="display:flex;gap:14px;align-items:center;">
+            ${card.photo_url
+              ? `<img src="${esc(card.photo_url)}" class="avatar" style="width:86px;height:96px;" alt="Photo" />`
+              : `<div class="avatar" style="width:86px;height:96px;">${esc(card.full_name.slice(0, 2).toUpperCase())}</div>`}
+            <div style="min-width:0;">
+              <div style="font-size:1.15rem;font-weight:800;line-height:1.2;">${esc(card.full_name)}</div>
+              ${card.athlete_nickname ? `<div style="color:#FDE68A;font-weight:700;font-size:0.9rem;margin-top:2px;">« ${esc(card.athlete_nickname)} »</div>` : ''}
+              <div style="font-size:0.78rem;color:#CBD5E1;margin-top:4px;">${esc(t('cat_' + card.category))}${card.sub_category ? ' • ' + esc(card.sub_category) : ''}</div>
+              ${card.function ? `<div style="font-size:0.76rem;color:#E2E8F0;margin-top:2px;">${esc(card.function)}</div>` : ''}
+            </div>
+          </div>
+
+          <div style="background:rgba(255,255,255,0.1);border-radius:10px;padding:10px 12px;margin-top:14px;">
+            <div style="font-size:0.7rem;color:#CBD5E1;text-transform:uppercase;">${codeLabel}</div>
+            <div class="license-num" style="font-size:1.08rem;word-break:break-all;">${esc(card.card_code)}</div>
+            ${card.official_matricule && card.license_number ? `<div style="font-size:0.76rem;color:#FDE68A;">Matricule : ${esc(card.official_matricule)}</div>` : ''}
+            ${card.wdsf_license_id ? `<div style="font-size:0.76rem;color:#E2E8F0;">ID WDSF : ${esc(card.wdsf_license_id)}</div>` : ''}
+          </div>
+
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:14px;">
+            <div style="font-size:0.78rem;color:#E2E8F0;line-height:1.6;">
+              <div><b>Club :</b> ${esc(card.club)}</div>
+              <div><b>Ville :</b> ${esc(card.city)}</div>
+              <div><b>Disciplines :</b> ${esc((card.disciplines || []).join(', ') || '—')}</div>
+              <div><b>Valide jusqu'au :</b> ${fmtDate(card.valid_until)}</div>
+              ${isOfficial ? `<div><b>Habilitation :</b> ${card.validator_approved ? '✓ Validateur habilité' : '⏳ Non habilité'}</div>` : ''}
+            </div>
+            <div style="background:#FFF;padding:6px;border-radius:10px;flex-shrink:0;text-align:center;">
+              <img id="mobile-card-qr" src="${card.qr_data_uri}" style="width:94px;height:94px;display:block;" alt="QR Code" />
+              <div style="color:var(--navy);font-size:0.62rem;font-weight:800;margin-top:2px;">SCANNER QR</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:14px;">
+          <div class="card-title" style="margin-bottom:8px;">Emporter votre carte sur votre téléphone</div>
+          <div class="card-subtitle" style="margin-bottom:12px;">
+            Votre carte est déjà sauvegardée en mémoire hors-ligne. Vous pouvez aussi l'enregistrer dans votre galerie photo ou en PDF :
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <button class="btn btn-primary btn-block" id="btn-save-card-png" type="button">📸 Enregistrer la Carte en Image (Galerie Mobile PNG)</button>
+            <a class="btn btn-gold btn-block" href="${API.downloadUrl(card.pdf_url)}" target="_blank">📄 Télécharger la Carte Officielle en PDF</a>
+            <a class="btn btn-outline btn-block" href="#/verify/${encodeURIComponent(card.card_code)}">🔍 Ouvrir la page publique de vérification QR</a>
+          </div>
+          <div class="alert" style="margin-top:12px;margin-bottom:0;font-size:0.78rem;">
+            <b>Astuce Smartphone (Android / iPhone) :</b> Ajoutez ce site sur l'écran d'accueil de votre téléphone (<i>Installer l'application</i> dans Chrome ou <i>Partager → Sur l'écran d'accueil</i> dans Safari) pour ouvrir votre carte FECODAS en 1 clic même sans connexion internet !
+          </div>
+        </div>
+      </div>
+    `;
+
+    // Client-side Canvas PNG generator to save card directly to phone photo gallery
+    document.getElementById('btn-save-card-png').onclick = () => {
+      const c = document.createElement('canvas');
+      c.width = 960;
+      c.height = 600;
+      const ctx = c.getContext('2d');
+
+      const grad = ctx.createLinearGradient(0, 0, 960, 600);
+      grad.addColorStop(0, '#061742');
+      grad.addColorStop(0.65, '#0A2463');
+      grad.addColorStop(1, '#1E40AF');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 960, 600);
+
+      // Gold & red trim
+      ctx.fillStyle = '#E8A317';
+      ctx.fillRect(0, 0, 960, 14);
+      ctx.fillStyle = '#D62839';
+      ctx.fillRect(0, 14, 960, 6);
+
+      ctx.fillStyle = '#FDE68A';
+      ctx.font = 'bold 24px Arial';
+      ctx.fillText(titleLabel, 44, 68);
+      ctx.fillStyle = '#CBD5E1';
+      ctx.font = '18px Arial';
+      ctx.fillText('FECODAS — Fédération Congolaise de Danses Sportives (WDSF)', 44, 98);
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = 'bold 40px Arial';
+      ctx.fillText(card.full_name.toUpperCase(), 44, 175);
+      if (card.athlete_nickname) {
+        ctx.fillStyle = '#FDE68A';
+        ctx.font = 'bold 26px Arial';
+        ctx.fillText(`« ${card.athlete_nickname} »`, 44, 212);
+      }
+
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
+      ctx.fillRect(44, 238, 600, 92);
+      ctx.fillStyle = '#CBD5E1';
+      ctx.font = 'bold 16px Arial';
+      ctx.fillText(codeLabel.toUpperCase(), 62, 268);
+      ctx.fillStyle = '#FDE68A';
+      ctx.font = 'bold 30px Arial';
+      ctx.fillText(card.card_code, 62, 308);
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '21px Arial';
+      const lines = [
+        `Catégorie : ${t('cat_' + card.category)} ${card.sub_category ? '(' + card.sub_category + ')' : ''}`,
+        `Club : ${card.club}`,
+        `Ville : ${card.city}  •  Nationalité : ${card.nationality || 'RDC'}`,
+        `Disciplines : ${(card.disciplines || []).join(', ') || '—'}`,
+        `Valide jusqu'au : ${fmtDate(card.valid_until)}`
+      ];
+      lines.forEach((ln, idx) => ctx.fillText(ln.slice(0, 56), 44, 378 + idx * 36));
+
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = '15px Arial';
+      ctx.fillText('Contact officiel : contact.fecodas@gmail.com  •  Vérification QR officielle FECODAS', 44, 572);
+
+      // Draw QR code from inline data URI
+      const qrImg = new Image();
+      qrImg.onload = () => {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(686, 238, 230, 260);
+        ctx.drawImage(qrImg, 701, 250, 200, 200);
+        ctx.fillStyle = '#0A2463';
+        ctx.font = 'bold 17px Arial';
+        ctx.fillText('SCANNER POUR VÉRIFIER', 700, 480);
+
+        const link = document.createElement('a');
+        link.download = `Carte_FECODAS_${card.card_code.replace(/\//g, '_')}.png`;
+        link.href = c.toDataURL('image/png');
+        link.click();
+        showToast('Carte enregistrée en image PNG !', 'success');
+      };
+      qrImg.src = card.qr_data_uri;
+    };
   }
 };
