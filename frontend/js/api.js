@@ -1,0 +1,197 @@
+window.API = {
+  getToken() {
+    return localStorage.getItem('fecodas_token');
+  },
+  setToken(token) {
+    if (token) localStorage.setItem('fecodas_token', token);
+    else localStorage.removeItem('fecodas_token');
+  },
+  async request(path, options = {}) {
+    const headers = Object.assign({}, options.headers || {});
+    const token = this.getToken();
+    if (token && !headers.Authorization) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    if (options.body && !(options.body instanceof FormData) && !headers['Content-Type']) {
+      headers['Content-Type'] = 'application/json';
+    }
+    const resp = await fetch(path, { ...options, headers });
+    const contentType = resp.headers.get('content-type') || '';
+    let data = null;
+    if (contentType.includes('application/json')) {
+      data = await resp.json();
+    } else {
+      data = await resp.text();
+    }
+    if (!resp.ok) {
+      const msg = (data && data.detail) ? (typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail)) : `Erreur HTTP ${resp.status}`;
+      if (resp.status === 401 && path !== '/api/auth/login' && path !== '/api/auth/phone-otp/verify') {
+        this.setToken(null);
+      }
+      throw new Error(msg);
+    }
+    return data;
+  },
+  downloadUrl(path) {
+    const token = this.getToken();
+    const sep = path.includes('?') ? '&' : '?';
+    return token ? `${path}${sep}token=${encodeURIComponent(token)}` : path;
+  }
+};
+
+function showToast(message, type = 'info') {
+  const container = document.getElementById('toast-container');
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.textContent = message;
+  container.appendChild(el);
+  setTimeout(() => {
+    el.style.opacity = '0';
+    el.style.transition = 'opacity 0.25s';
+    setTimeout(() => el.remove(), 260);
+  }, 4000);
+}
+
+function openModal(html) {
+  const backdrop = document.getElementById('modal-backdrop');
+  const card = document.getElementById('modal-card');
+  card.innerHTML = html;
+  backdrop.classList.remove('hidden');
+  backdrop.onclick = (e) => {
+    if (e.target === backdrop) closeModal();
+  };
+}
+
+function closeModal() {
+  document.getElementById('modal-backdrop').classList.add('hidden');
+}
+
+// Client-side lightweight image compression for unstable RDC mobile networks
+function compressImageFile(file, maxDim = 1200, quality = 0.78) {
+  return new Promise((resolve) => {
+    if (!file || !file.type.startsWith('image/')) {
+      resolve({ blob: file, originalKB: Math.round((file?.size || 0) / 1024), compressedKB: Math.round((file?.size || 0) / 1024) });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        let w = img.width, h = img.height;
+        if (w > maxDim || h > maxDim) {
+          const ratio = Math.min(maxDim / w, maxDim / h);
+          w = Math.round(w * ratio);
+          h = Math.round(h * ratio);
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        canvas.toBlob((blob) => {
+          resolve({
+            blob: blob || file,
+            originalKB: Math.round(file.size / 1024),
+            compressedKB: Math.round((blob ? blob.size : file.size) / 1024)
+          });
+        }, 'image/jpeg', quality);
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+// Interactive Square Photo Cropper + Compression Modal for Identity Photos
+function openPhotoCropper(file, onConfirmBlob) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      openModal(`
+        <div class="card-header">
+          <div>
+            <div class="card-title">Recadrer la photo d'identité</div>
+            <div class="card-subtitle">Compression automatique optimisée pour connexions mobiles</div>
+          </div>
+          <button class="btn btn-outline btn-sm" onclick="closeModal()">Fermer</button>
+        </div>
+        <div style="display:flex;flex-direction:column;align-items:center;gap:12px;">
+          <canvas id="crop-canvas" width="280" height="280" style="border-radius:14px;border:2px solid var(--gold);background:#0f172a;max-width:100%;"></canvas>
+          <div style="width:100%;">
+            <label class="form-label">Zoom</label>
+            <input id="crop-zoom" type="range" min="1" max="3" step="0.05" value="1.1" style="width:100%;" />
+            <label class="form-label">Position horizontale</label>
+            <input id="crop-x" type="range" min="-100" max="100" step="1" value="0" style="width:100%;" />
+            <label class="form-label">Position verticale</label>
+            <input id="crop-y" type="range" min="-100" max="100" step="1" value="0" style="width:100%;" />
+          </div>
+          <div style="display:flex;gap:10px;width:100%;">
+            <button class="btn btn-outline btn-block" onclick="closeModal()">Annuler</button>
+            <button class="btn btn-primary btn-block" id="crop-confirm-btn">Valider &amp; Compresser</button>
+          </div>
+        </div>
+      `);
+
+      const canvas = document.getElementById('crop-canvas');
+      const ctx = canvas.getContext('2d');
+      const zIn = document.getElementById('crop-zoom');
+      const xIn = document.getElementById('crop-x');
+      const yIn = document.getElementById('crop-y');
+
+      function draw() {
+        const zoom = parseFloat(zIn.value);
+        const ox = parseFloat(xIn.value);
+        const oy = parseFloat(yIn.value);
+        const size = canvas.width;
+        const baseScale = Math.max(size / img.width, size / img.height);
+        const drawW = img.width * baseScale * zoom;
+        const drawH = img.height * baseScale * zoom;
+        const dx = (size - drawW) / 2 + ox;
+        const dy = (size - drawH) / 2 + oy;
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, size, size);
+        ctx.drawImage(img, dx, dy, drawW, drawH);
+      }
+
+      zIn.oninput = xIn.oninput = yIn.oninput = draw;
+      draw();
+
+      document.getElementById('crop-confirm-btn').onclick = () => {
+        const outCanvas = document.createElement('canvas');
+        outCanvas.width = 480;
+        outCanvas.height = 480;
+        const octx = outCanvas.getContext('2d');
+        octx.drawImage(canvas, 0, 0, 480, 480);
+        outCanvas.toBlob((blob) => {
+          closeModal();
+          onConfirmBlob(blob, Math.round(file.size / 1024), Math.round(blob.size / 1024));
+        }, 'image/jpeg', 0.82);
+      };
+    };
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+function statusBadge(st) {
+  const map = {
+    approved: ['badge-green', t('status_approved')],
+    pending_dt: ['badge-gold', t('status_pending_dt')],
+    pending_sg: ['badge-blue', t('status_pending_sg')],
+    pending_president: ['badge-navy', t('status_pending_president')],
+    rejected: ['badge-red', t('status_rejected')],
+    none: ['badge-gray', t('status_none')],
+    confirmed: ['badge-green', 'Confirmé'],
+    pending: ['badge-gold', 'En attente'],
+    inscrit: ['badge-blue', 'Inscrit'],
+    preselectionne: ['badge-gold', 'Présélectionné'],
+    qualifie: ['badge-green', 'Qualifié'],
+    forfait: ['badge-gray', 'Forfait'],
+    refuse: ['badge-red', 'Refusé']
+  };
+  const pair = map[st] || ['badge-gray', st || '—'];
+  return `<span class="badge ${pair[0]}">${esc(pair[1])}</span>`;
+}

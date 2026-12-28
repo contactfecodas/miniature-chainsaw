@@ -1,0 +1,58 @@
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.orm import sessionmaker, declarative_base
+from backend.config import settings
+
+_db_url = settings.DATABASE_URL
+if _db_url.startswith("postgres://"):
+    _db_url = _db_url.replace("postgres://", "postgresql://", 1)
+
+is_sqlite = _db_url.startswith("sqlite")
+connect_args = {"check_same_thread": False} if is_sqlite else {}
+
+engine = create_engine(
+    _db_url,
+    connect_args=connect_args,
+    pool_pre_ping=True,
+)
+
+if is_sqlite:
+    @event.listens_for(engine, "connect")
+    def set_sqlite_pragma(dbapi_connection, connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.close()
+
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+Base = declarative_base()
+
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def run_lightweight_migrations():
+    """Safely adds new columns on existing SQLite databases without losing data."""
+    if not is_sqlite:
+        return
+    migrations = [
+        ("member_profiles", "athlete_nickname", "VARCHAR(100)"),
+        ("member_profiles", "request_national_license", "BOOLEAN NOT NULL DEFAULT 1"),
+        ("member_profiles", "request_international_license", "BOOLEAN NOT NULL DEFAULT 0"),
+        ("license_applications", "request_national_license", "BOOLEAN NOT NULL DEFAULT 1"),
+        ("license_applications", "request_international_license", "BOOLEAN NOT NULL DEFAULT 0"),
+        ("license_applications", "response_channel", "VARCHAR(20) NOT NULL DEFAULT 'both'"),
+    ]
+    with engine.begin() as conn:
+        for table_name, col_name, col_def in migrations:
+            existing = {
+                row[1]
+                for row in conn.execute(text(f"PRAGMA table_info({table_name})")).fetchall()
+            }
+            if existing and col_name not in existing:
+                conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_def}"))
+

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0A2463"/>
+      <stop offset="100%" stop-color="#1E40AF"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="20" y1="20" x2="108" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FACC15"/>
+      <stop offset="100%" stop-color="#D97706"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#bg)"/>
+  <path d="M18 96 L110 30" stroke="#D62839" stroke-width="10" stroke-linecap="round" opacity="0.9"/>
+  <path d="M18 86 L104 24" stroke="url(#gold)" stroke-width="4" stroke-linecap="round"/>
+  <path d="M24 104 L112 40" stroke="url(#gold)" stroke-width="4" stroke-linecap="round"/>
+  <polygon points="34,24 37.5,33 47,33 39.5,39 42.5,48 34,42.5 25.5,48 28.5,39 21,33 30.5,33" fill="#FACC15"/>
+  <circle cx="80" cy="48" r="10" fill="#FFFFFF"/>
+  <path d="M62 86 C64 68, 84 62, 98 70 C86 76, 82 88, 90 104" stroke="#FFFFFF" stroke-width="8" stroke-linecap="round" fill="none"/>
+  <text x="64" y="118" text-anchor="middle" fill="#FFFFFF" font-family="Arial, sans-serif" font-weight="800" font-size="14" letter-spacing="2">FECODAS</text>
+</svg>

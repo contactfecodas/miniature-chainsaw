@@ -1,0 +1,465 @@
+from datetime import date, datetime, timedelta, timezone
+from sqlalchemy.orm import Session
+
+from backend.config import settings
+from backend.models import (
+    AuditLog,
+    Club,
+    Discipline,
+    Event,
+    EventRegistration,
+    Expense,
+    FederationSetting,
+    LicenseApplication,
+    LicenseSequence,
+    MemberProfile,
+    Payment,
+    User,
+)
+from backend.security import encrypt_text, hash_password
+
+
+DEFAULT_DISCIPLINES = [
+    ("BREAKING", "Break / Breaking", "WDSF", "Discipline olympique WDSF (B-Boys & B-Girls)"),
+    ("STANDARD", "Danse Standard", "WDSF", "Valse lente, Tango, Valse viennoise, Slow Fox, Quickstep"),
+    ("LATINE", "Danse Latine", "WDSF", "Samba, Cha-Cha-Cha, Rumba, Paso Doble, Jive"),
+    ("HIPHOP", "Hip-Hop", "Urban", "Hip-Hop Chorégraphique & Battle"),
+    ("DISCO", "Disco / Disco Freestyle", "Urban", "Disco Dance sportif solo, duo et formation"),
+    ("SALSA", "Salsa / Caribbean Dances", "Social", "Salsa sportive, Bachata, Merengue"),
+    ("ZUMBA", "Zumba / Dance Fitness", "Fitness", "Chorégraphies fitness et démonstrations fédérales"),
+    ("FREESTYLE", "Freestyle / All-Styles", "Urban", "Freestyle, Popping, Locking, Krump"),
+    ("AFRO_URBAN", "Afro-Urban & Ndombolo Sportif", "Urban", "Danses urbaines africaines et contemporaines"),
+]
+
+DEFAULT_CLUBS = [
+    ("FECODAS — Rattachement Direct", "Kinshasa", "Kinshasa", True, "contact.fecodas@gmail.com", "+243810000000"),
+    ("Kinshasa Breaking Academy", "Kinshasa", "Kinshasa", False, "kinbreaking@fecodas.cd", "+243812223344"),
+    ("Étoile Latine & Standard Gombe", "Kinshasa", "Kinshasa", False, "etoilelatine@fecodas.cd", "+243823334455"),
+    ("Lubumbashi Urban Dance Club", "Lubumbashi", "Haut-Katanga", False, "lubumbashi@fecodas.cd", "+243994445566"),
+    ("Goma Groove & Freestyle", "Goma", "Nord-Kivu", False, "goma@fecodas.cd", "+243895556677"),
+]
+
+
+def get_setting(db: Session, key: str, default: str = "") -> str:
+    row = db.query(FederationSetting).filter(FederationSetting.key == key).first()
+    return row.value if row else default
+
+
+def set_setting(db: Session, key: str, value: str, description: str = ""):
+    row = db.query(FederationSetting).filter(FederationSetting.key == key).first()
+    if row:
+        row.value = str(value)
+    else:
+        db.add(FederationSetting(key=key, value=str(value), description=description))
+
+
+def seed_database(db: Session) -> None:
+    # 1. Federation settings (idempotent)
+    default_settings = {
+        "federation_email": (settings.FEDERATION_EMAIL, "Adresse email officielle de la FECODAS"),
+        "president_email": (settings.PRESIDENT_EMAIL, "Email officiel du Président pour validation finale des licences"),
+        "president_phone": (settings.PRESIDENT_PHONE, "Téléphone / WhatsApp du Président"),
+        "technical_director_email": (settings.TECHNICAL_DIRECTOR_EMAIL, "Email officiel du Directeur Technique (Validation étape 1)"),
+        "technical_director_phone": (settings.TECHNICAL_DIRECTOR_PHONE, "Téléphone / WhatsApp du Directeur Technique"),
+        "sg_email": (settings.SG_EMAIL, "Email officiel du Secrétaire Général"),
+        "sg_phone": (settings.SG_PHONE, "Téléphone / WhatsApp du Secrétaire Général"),
+        "require_sg_step": ("false", "Si true, ajoute l'étape obligatoire du Secrétaire Général entre le DT et le Président"),
+        "license_fee_usd": ("35", "Tarif annuel de la licence fédérale FECODAS (USD)"),
+        "annual_membership_fee_usd": ("50", "Cotisation annuelle membre/club FECODAS (USD)"),
+        "bank_name": (settings.PAYMENT_BANK_NAME, "Banque de la FECODAS"),
+        "bank_iban": (settings.PAYMENT_BANK_IBAN, "RIB / Compte bancaire fédéral"),
+        "mpesa_merchant": (settings.PAYMENT_MPESA_MERCHANT, "Numéro marchand M-Pesa RDC"),
+        "airtel_merchant": (settings.PAYMENT_AIRTEL_MERCHANT, "Numéro marchand Airtel Money RDC"),
+        "orange_merchant": (settings.PAYMENT_ORANGE_MERCHANT, "Numéro marchand Orange Money RDC"),
+        "wdsf_ical_url": ("https://www.worlddancesport.org/Calendar/Competition/Calendar.ics", "Flux iCal officiel WDSF"),
+        "wdsf_info_url": ("https://www.worlddancesport.org/", "Site officiel d'informations WDSF"),
+        "wdsf_calendar_url": ("https://www.worlddancesport.org/Calendar/Competition", "Calendrier officiel des compétitions WDSF"),
+        "google_client_id": (settings.GOOGLE_CLIENT_ID, "Client ID Google OAuth 2.0 (laisser vide pour le mode local)"),
+    }
+    for k, (val, desc) in default_settings.items():
+        if not db.query(FederationSetting).filter(FederationSetting.key == k).first():
+            db.add(FederationSetting(key=k, value=val, description=desc))
+
+    # 2. Disciplines
+    for code, name, cat, desc in DEFAULT_DISCIPLINES:
+        if not db.query(Discipline).filter(Discipline.code == code).first():
+            db.add(Discipline(code=code, name=name, category=cat, description=desc))
+
+    # 3. Clubs
+    for name, city, region, is_direct, email, phone in DEFAULT_CLUBS:
+        if not db.query(Club).filter(Club.name == name).first():
+            db.add(Club(
+                name=name,
+                city=city,
+                region=region,
+                is_federation_direct=is_direct,
+                contact_email=email,
+                contact_phone=phone,
+            ))
+
+    db.flush()
+
+    # Check if users already seeded
+    if db.query(User).count() > 0:
+        # Backfill nicknames on seeded demo dancers if still empty
+        nick_map = {
+            "danseur@fecodas.cd": "B-Boy FlashKin",
+            "grace.latine@fecodas.cd": "Grace Latine",
+        }
+        for mail, nick in nick_map.items():
+            prof = db.query(MemberProfile).filter(MemberProfile.email == mail).first()
+            if prof and not prof.athlete_nickname:
+                prof.athlete_nickname = nick
+        direct_club = db.query(Club).filter(Club.is_federation_direct == True).first()
+        if direct_club and direct_club.contact_email == "contact@fecodas.cd":
+            direct_club.contact_email = settings.FEDERATION_EMAIL
+        db.commit()
+        return
+
+    clubs = {c.name: c for c in db.query(Club).all()}
+    discs = {d.code: d for d in db.query(Discipline).all()}
+    pw = hash_password("Fecodas2026!")
+
+    def make_user(
+        email, phone, role, access_mode, category, sub_cat, first_name, last_name,
+        gender="M", city="Kinshasa", club_name="FECODAS — Rattachement Direct",
+        disc_codes=None, function=None, level=None, wdsf_id=None, id_num=None,
+        managed_club=None, managed_disc=None, license_num=None, license_status="none"
+    ):
+        u = User(
+            email=email,
+            phone=phone,
+            password_hash=pw,
+            role=role,
+            access_mode=access_mode,
+            managed_club_id=clubs[managed_club].id if managed_club and managed_club in clubs else None,
+            managed_discipline_id=discs[managed_disc].id if managed_disc and managed_disc in discs else None,
+        )
+        db.add(u)
+        db.flush()
+        p = MemberProfile(
+            user_id=u.id,
+            profile_category=category,
+            sub_category=sub_cat,
+            first_name=first_name,
+            last_name=last_name,
+            gender=gender,
+            birth_date=date(1996, 5, 14) if category == "danseur" else date(1982, 3, 22),
+            birth_city=city,
+            nationality="Congolaise (RDC)",
+            id_doc_type="passeport",
+            id_doc_number_encrypted=encrypt_text(id_num or f"OP{100000 + u.id}"),
+            residence_city=city,
+            physical_address=f"Av. du 30 Juin, Commune de la Gombe, {city}",
+            email=email,
+            phone_primary=phone,
+            whatsapp_number=phone,
+            notification_channel="both",
+            club_id=clubs[club_name].id if club_name in clubs else None,
+            level=level,
+            national_ranking="Top 5" if level in ("Élite / National", "International") else None,
+            ranking_year=2026 if level else None,
+            international_selection=(level == "International"),
+            wdsf_license_id=wdsf_id,
+            federation_function=function,
+            attachment_region=city,
+            qualifications="Certification Fédérale FECODAS / WDSF" if category != "danseur" else None,
+            license_number=license_num,
+            license_status=license_status,
+            license_valid_until=date(2026, 12, 31) if license_num else None,
+        )
+        if disc_codes:
+            for code in disc_codes:
+                if code in discs:
+                    p.disciplines.append(discs[code])
+        db.add(p)
+        db.flush()
+        return u, p
+
+    # Official accounts (all use password Fecodas2026! in demo)
+    u_pres, p_pres = make_user(
+        "president@fecodas.cd", "+243810000001", "president", "read_write",
+        "direction", "Président", "Jean-Marc", "Kabongo",
+        function="Président National FECODAS", license_num="FEC-2026-0001", license_status="approved"
+    )
+    u_dt, p_dt = make_user(
+        "dt@fecodas.cd", "+243810000002", "directeur_technique", "read_write",
+        "staff_technique", "Directeur Technique", "Patrick", "Mbuyi",
+        disc_codes=["BREAKING", "HIPHOP", "LATINE"],
+        function="Directeur Technique National (DTN)", license_num="FEC-2026-0002", license_status="approved"
+    )
+    u_sg, p_sg = make_user(
+        "sg@fecodas.cd", "+243810000003", "secretaire_general", "read_write",
+        "direction", "Secrétaire Général", "Chantal", "Lukusa", gender="F",
+        function="Secrétaire Général FECODAS", license_num="FEC-2026-0003", license_status="approved"
+    )
+    u_tres, p_tres = make_user(
+        "tresorier@fecodas.cd", "+243810000004", "tresorier", "read_write",
+        "direction", "Trésorier", "Didier", "Kabila",
+        function="Trésorier Général", license_num="FEC-2026-0004", license_status="approved"
+    )
+    u_coach, p_coach = make_user(
+        "entraineur@fecodas.cd", "+243810000005", "entraineur", "read_write",
+        "staff_technique", "Entraîneur", "Serge", "Tshibangu",
+        club_name="Kinshasa Breaking Academy", disc_codes=["BREAKING", "HIPHOP"],
+        function="Entraîneur Principal Breaking", managed_club="Kinshasa Breaking Academy",
+        managed_disc="BREAKING", license_num="FEC-2026-0005", license_status="approved"
+    )
+    # Read-only official account (demonstrating lecture seule requirement!)
+    make_user(
+        "observateur@fecodas.cd", "+243810000006", "observateur", "read_only",
+        "direction", "Représentant permanent", "Nadine", "Mputu", gender="F",
+        function="Représentante Permanente / Commission Juridique (Lecture seule)"
+    )
+
+    # Demo dancers
+    u_d1, p_d1 = make_user(
+        "danseur@fecodas.cd", "+243815551100", "danseur", "read_write",
+        "danseur", "Athlète", "Junior", "Kasongo",
+        club_name="Kinshasa Breaking Academy", disc_codes=["BREAKING", "HIPHOP"],
+        level="International", wdsf_id="MIN-10098421", license_num="FEC-2026-0006", license_status="approved"
+    )
+    u_d2, p_d2 = make_user(
+        "grace.latine@fecodas.cd", "+243825552200", "danseur", "read_write",
+        "danseur", "Athlète", "Grâce", "Ilunga", gender="F",
+        club_name="Étoile Latine & Standard Gombe", disc_codes=["LATINE", "STANDARD", "SALSA"],
+        level="Élite / National", license_status="pending_dt"
+    )
+    # Phone-only dancer (zero email — demonstrates phone-only auth!)
+    u_d3, p_d3 = make_user(
+        None, "+243997773300", "danseur", "read_write",
+        "danseur", "Athlète", "Cédric", "Mutombo",
+        city="Lubumbashi", club_name="Lubumbashi Urban Dance Club",
+        disc_codes=["BREAKING", "FREESTYLE"], level="Avancé", license_status="pending_president"
+    )
+    # Dedicated test dancer account (test@fecodas.cd / +243810002026 / Test2026!)
+    u_test, p_test = make_user(
+        "test@fecodas.cd", "+243810002026", "danseur", "read_write",
+        "danseur", "Athlète", "Alex", "Mbombo",
+        club_name="Kinshasa Breaking Academy", disc_codes=["BREAKING", "HIPHOP"],
+        level="Élite / National", license_status="none"
+    )
+    u_test.password_hash = hash_password("Test2026!")
+    p_test.athlete_nickname = "B-Boy KinTest"
+    p_test.request_national_license = True
+    p_test.request_international_license = True
+
+    # Sequence counter at 6 (since FEC-2026-0001..0006 exist)
+    db.add(LicenseSequence(year=2026, last_number=6))
+
+    # Sample license applications (1 approved, 1 pending DT, 1 pending President)
+    now = datetime.now(timezone.utc)
+    db.add(LicenseApplication(
+        profile_id=p_d1.id,
+        season_year=2026,
+        status="approved",
+        dt_validated_by=u_dt.id,
+        dt_validated_at=now - timedelta(days=10),
+        dt_comment="Niveau international Breaking confirmé, éligible WDSF.",
+        president_validated_by=u_pres.id,
+        president_validated_at=now - timedelta(days=9),
+        president_comment="Approuvé pour la saison 2026.",
+        license_number="FEC-2026-0006",
+        qr_verify_url=f"{settings.APP_BASE_URL}/#/verify/FEC-2026-0006",
+        submitted_at=now - timedelta(days=12),
+    ))
+    db.add(LicenseApplication(
+        profile_id=p_d2.id,
+        season_year=2026,
+        status="pending_dt",
+        applicant_note="Demande de licence 2026 — Latine & Standard.",
+        submitted_at=now - timedelta(days=2),
+    ))
+    db.add(LicenseApplication(
+        profile_id=p_d3.id,
+        season_year=2026,
+        status="pending_president",
+        applicant_note="Inscription Breaking Lubumbashi (contact WhatsApp uniquement).",
+        dt_validated_by=u_dt.id,
+        dt_validated_at=now - timedelta(days=1),
+        dt_comment="Bon niveau technique constaté lors des qualifications régionales.",
+        submitted_at=now - timedelta(days=3),
+    ))
+
+    # Sample Events (FECODAS National + WDSF International)
+    ev1 = Event(
+        title="Championnat National FECODAS — Breaking & Hip-Hop 2026",
+        event_type="competition",
+        source="FECODAS",
+        start_date=now + timedelta(days=25),
+        end_date=now + timedelta(days=27),
+        registration_deadline=now + timedelta(days=18),
+        location="Palais du Peuple, Kinshasa",
+        country="RDC",
+        disciplines_text="Break / Breaking, Hip-Hop, Freestyle / All-Styles",
+        fee_amount=20.0,
+        currency="USD",
+        max_participants=120,
+        description="Compétition nationale officielle qualificative pour la sélection congolaise aux championnats africains WDSF.",
+        created_by=u_sg.id,
+    )
+    ev2 = Event(
+        title="Présélections Nationales Danse Latine & Standard",
+        event_type="preselection",
+        source="FECODAS",
+        start_date=now + timedelta(days=45),
+        end_date=now + timedelta(days=46),
+        registration_deadline=now + timedelta(days=38),
+        location="Pullman Grand Hôtel, Kinshasa",
+        country="RDC",
+        disciplines_text="Danse Latine, Danse Standard, Salsa / Caribbean Dances",
+        fee_amount=25.0,
+        currency="USD",
+        max_participants=80,
+        description="Épreuves officielles de présélection pour l'équipe nationale Standard & Latine.",
+        created_by=u_dt.id,
+    )
+    ev3 = Event(
+        title="WDSF Breaking for Gold World Series — African Qualifier",
+        event_type="wdsf_international",
+        source="WDSF",
+        external_uid="wdsf-bfg-africa-2026",
+        start_date=now + timedelta(days=75),
+        end_date=now + timedelta(days=77),
+        registration_deadline=now + timedelta(days=55),
+        location="Rabat — Complexe Sportif Prince Moulay Abdellah",
+        country="Maroc",
+        disciplines_text="Break / Breaking",
+        fee_amount=50.0,
+        currency="USD",
+        description="Étape officielle du circuit mondial WDSF Breaking for Gold comptant pour le classement mondial.",
+        created_by=u_sg.id,
+    )
+    ev4 = Event(
+        title="Stage National d'Arbitrage & Jugement WDSF",
+        event_type="stage",
+        source="FECODAS",
+        start_date=now + timedelta(days=14),
+        end_date=now + timedelta(days=15),
+        registration_deadline=now + timedelta(days=10),
+        location="Siège FECODAS, Gombe, Kinshasa",
+        country="RDC",
+        disciplines_text="Break / Breaking, Danse Latine, Danse Standard",
+        fee_amount=15.0,
+        currency="USD",
+        description="Formation continue obligatoire pour les juges, arbitres et entraîneurs affiliés.",
+        created_by=u_dt.id,
+    )
+    db.add_all([ev1, ev2, ev3, ev4])
+    db.flush()
+
+    # Sample Registrations
+    db.add(EventRegistration(
+        event_id=ev1.id,
+        profile_id=p_d1.id,
+        discipline_name="Break / Breaking",
+        category_division="Senior B-Boy 1v1",
+        status="qualifie",
+        validated_by=u_dt.id,
+        validated_at=now - timedelta(days=2),
+    ))
+    db.add(EventRegistration(
+        event_id=ev2.id,
+        profile_id=p_d2.id,
+        discipline_name="Danse Latine",
+        category_division="Adult Solo / Couple",
+        status="preselectionne",
+        validated_by=u_dt.id,
+        validated_at=now - timedelta(days=1),
+    ))
+
+    # Sample Payments & Expenses
+    db.add_all([
+        Payment(
+            receipt_number="REC-2026-0001",
+            profile_id=p_d1.id,
+            payment_type="licence",
+            description="Licence fédérale annuelle 2026 — Junior Kasongo",
+            amount=35.0,
+            currency="USD",
+            method="mpesa",
+            payer_phone="+243815551100",
+            external_reference="MPESA-260114-8821",
+            status="confirmed",
+            validated_by=u_tres.id,
+            validated_at=now - timedelta(days=11),
+            treasurer_note="Paiement M-Pesa vérifié sur relevé marchand.",
+        ),
+        Payment(
+            receipt_number="REC-2026-0002",
+            profile_id=p_d1.id,
+            payment_type="evenement",
+            event_id=ev1.id,
+            description="Inscription Championnat National Breaking 2026",
+            amount=20.0,
+            currency="USD",
+            method="airtel_money",
+            payer_phone="+243815551100",
+            external_reference="AIRTEL-260120-5510",
+            status="confirmed",
+            validated_by=u_tres.id,
+            validated_at=now - timedelta(days=3),
+        ),
+        Payment(
+            receipt_number="REC-2026-0003",
+            profile_id=p_d2.id,
+            payment_type="licence",
+            description="Licence fédérale annuelle 2026 — Grâce Ilunga",
+            amount=35.0,
+            currency="USD",
+            method="virement_bancaire",
+            external_reference="RAWBANK-VIR-99402",
+            status="pending",
+        ),
+        Payment(
+            receipt_number="REC-2026-0004",
+            profile_id=p_coach.id,
+            payment_type="cotisation",
+            description="Cotisation annuelle Club Kinshasa Breaking Academy 2026",
+            amount=50.0,
+            currency="USD",
+            method="orange_money",
+            payer_phone="+243810000005",
+            external_reference="OM-260122-3301",
+            status="confirmed",
+            validated_by=u_tres.id,
+            validated_at=now - timedelta(days=5),
+        ),
+    ])
+
+    db.add_all([
+        Expense(
+            category="wdsf",
+            description="Cotisation annuelle affiliation internationale WDSF 2026",
+            beneficiary="World DanceSport Federation (WDSF)",
+            amount=450.0,
+            currency="USD",
+            expense_date=date.today() - timedelta(days=20),
+            payment_method="virement_bancaire",
+            reference="SWIFT-WDSF-2026-01",
+            recorded_by=u_tres.id,
+        ),
+        Expense(
+            category="competition",
+            description="Location sonorisation & piste Breaking — Phase préparatoire",
+            beneficiary="KinEvent Production SARL",
+            amount=180.0,
+            currency="USD",
+            expense_date=date.today() - timedelta(days=6),
+            payment_method="virement_bancaire",
+            reference="FAC-KE-2026-44",
+            recorded_by=u_tres.id,
+        ),
+    ])
+
+    db.add(AuditLog(
+        actor_user_id=u_pres.id,
+        actor_name="Jean-Marc Kabongo",
+        actor_role="president",
+        action="SYSTEM_INITIALIZED",
+        target_type="system",
+        target_id="seed",
+        details="Initialisation de la plateforme FECODAS avec les catégories, clubs, disciplines WDSF et données de démonstration.",
+    ))
+
+    db.commit()

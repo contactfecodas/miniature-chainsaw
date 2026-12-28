@@ -1,0 +1,760 @@
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import FileResponse
+from sqlalchemy.orm import Session, joinedload
+
+from backend.config import GENERATED_PDFS_DIR, settings
+from backend.database import get_db
+from backend.models import (
+    AuditLog,
+    Discipline,
+    LicenseApplication,
+    LicenseSequence,
+    MemberProfile,
+    User,
+)
+from backend.schemas import LicenseSubmitRequest, ValidationDecisionRequest
+from backend.security import (
+    create_validation_token,
+    decode_validation_token,
+    get_current_user,
+    require_roles,
+    require_write_access,
+)
+from backend.seed import get_setting
+from backend.services.notifications import (
+    notify_member,
+    send_email_notification,
+    send_whatsapp_notification,
+)
+from backend.services.pdf_generator import generate_license_pdf
+
+router = APIRouter(prefix="/api/licenses", tags=["Licences & Validation"])
+
+
+def _next_license_number(db: Session, year: int) -> str:
+    seq = db.query(LicenseSequence).filter(LicenseSequence.year == year).first()
+    if not seq:
+        seq = LicenseSequence(year=year, last_number=0)
+        db.add(seq)
+        db.flush()
+    seq.last_number += 1
+    db.flush()
+    return f"FEC-{year}-{seq.last_number:04d}"
+
+
+def _actor_label(user: User) -> str:
+    if user.profile:
+        return f"{user.profile.first_name} {user.profile.last_name}".strip()
+    return user.email or user.phone or f"User#{user.id}"
+
+
+def _license_scope_label(app: LicenseApplication) -> str:
+    parts = []
+    if app.request_national_license:
+        parts.append("Nationale (FECODAS)")
+    if app.request_international_license:
+        parts.append("Internationale (WDSF)")
+    return " + ".join(parts) or "Nationale (FECODAS)"
+
+
+def serialize_application(app: LicenseApplication, db: Session, include_tokens: bool = False) -> dict:
+    p = app.profile
+    data = {
+        "id": app.id,
+        "profile_id": app.profile_id,
+        "member_name": f"{p.first_name} {p.last_name}".strip() if p else "—",
+        "athlete_nickname": p.athlete_nickname if p else None,
+        "member_category": p.profile_category if p else None,
+        "member_sub_category": p.sub_category if p else None,
+        "member_club": p.club.name if (p and p.club) else "FECODAS Direct",
+        "member_disciplines": [d.name for d in (p.disciplines or [])] if p else [],
+        "member_level": p.level if p else None,
+        "member_email": (p.email or (p.user.email if p.user else None)) if p else None,
+        "member_phone": (p.whatsapp_number or p.phone_primary or (p.user.phone if p.user else None)) if p else None,
+        "member_photo_url": f"/api/uploads/{p.photo_path}" if (p and p.photo_path) else None,
+        "has_id_scan": bool(p.id_doc_file_path) if p else False,
+        "season_year": app.season_year,
+        "request_national_license": bool(app.request_national_license),
+        "request_international_license": bool(app.request_international_license),
+        "license_scope_label": _license_scope_label(app),
+        "response_channel": app.response_channel or "both",
+        "status": app.status,
+        "applicant_note": app.applicant_note,
+        "coach_reviewed_at": app.coach_reviewed_at.isoformat() if app.coach_reviewed_at else None,
+        "coach_comment": app.coach_comment,
+        "dt_validated_at": app.dt_validated_at.isoformat() if app.dt_validated_at else None,
+        "dt_comment": app.dt_comment,
+        "sg_validated_at": app.sg_validated_at.isoformat() if app.sg_validated_at else None,
+        "sg_comment": app.sg_comment,
+        "president_validated_at": app.president_validated_at.isoformat() if app.president_validated_at else None,
+        "president_comment": app.president_comment,
+        "rejection_reason": app.rejection_reason,
+        "license_number": app.license_number,
+        "pdf_url": f"/api/licenses/{app.id}/pdf" if app.license_number else None,
+        "qr_verify_url": app.qr_verify_url,
+        "submitted_at": app.submitted_at.isoformat() if app.submitted_at else None,
+        "require_sg_step": get_setting(db, "require_sg_step", "false").lower() == "true",
+    }
+    if include_tokens:
+        data["dt_direct_link"] = f"{settings.APP_BASE_URL}/#/direct-validate/{app.dt_action_token}" if app.dt_action_token else None
+        data["president_direct_link"] = f"{settings.APP_BASE_URL}/#/direct-validate/{app.president_action_token}" if app.president_action_token else None
+    return data
+
+
+def _notify_president_for_final_validation(db: Session, app: LicenseApplication, profile: MemberProfile):
+    pres_email = get_setting(db, "president_email", settings.PRESIDENT_EMAIL)
+    pres_phone = get_setting(db, "president_phone", settings.PRESIDENT_PHONE)
+    sg_email = get_setting(db, "sg_email", settings.SG_EMAIL)
+
+    token = create_validation_token(app.id, "president", pres_email)
+    app.president_action_token = token
+    direct_url = f"{settings.APP_BASE_URL}/#/direct-validate/{token}"
+
+    discs = ", ".join(d.name for d in (profile.disciplines or [])) or "—"
+    club_name = profile.club.name if profile.club else "FECODAS Direct"
+    scope = _license_scope_label(app)
+    nick = f" (Surnom : {profile.athlete_nickname})" if profile.athlete_nickname else ""
+    subject = f"[FECODAS] Validation finale requise — Licence {scope} {app.season_year} ({profile.first_name} {profile.last_name})"
+    body = (
+        f"Monsieur le Président,\n\n"
+        f"La demande de licence #{app.id} ({scope}) a passé la validation technique du Directeur Technique et attend votre validation finale :\n"
+        f"- Membre : {profile.first_name} {profile.last_name}{nick}\n"
+        f"- Type de licence demandé : {scope}\n"
+        f"- Réponse demandée par : {app.response_channel}\n"
+        f"- Catégorie : {profile.profile_category} ({profile.sub_category or '—'})\n"
+        f"- Club : {club_name}\n"
+        f"- Discipline(s) : {discs}\n"
+        f"- Avis Directeur Technique : {app.dt_comment or 'Approuvé'}\n\n"
+        f"Cliquez sur le lien sécurisé ci-dessous pour valider la licence et générer automatiquement le numéro FECODAS + PDF + QR Code :\n"
+        f"{direct_url}"
+    )
+    send_email_notification(
+        db, pres_email, subject, body, recipient_name="Président FECODAS", action_url=direct_url, related_entity=f"license:{app.id}"
+    )
+    send_whatsapp_notification(
+        db, pres_phone, body, recipient_name="Président FECODAS", subject=subject, action_url=direct_url, related_entity=f"license:{app.id}"
+    )
+    if sg_email:
+        send_email_notification(
+            db,
+            sg_email,
+            f"[FECODAS — Copie SG] Dossier #{app.id} transmis au Président",
+            f"Le dossier de {profile.first_name} {profile.last_name} a été validé par le Directeur Technique et transmis au Président pour décision finale.",
+            recipient_name="Secrétaire Général FECODAS",
+            related_entity=f"license:{app.id}",
+        )
+
+
+def _finalize_president_approval(db: Session, app: LicenseApplication, actor_id: Optional[int], actor_name: str, actor_role: str, comment: Optional[str], ip: Optional[str] = None):
+    profile = app.profile
+    now = datetime.now(timezone.utc)
+    lic_num = _next_license_number(db, app.season_year)
+    verify_url = f"{settings.APP_BASE_URL}/#/verify/{lic_num}"
+
+    app.status = "approved"
+    app.president_validated_by = actor_id
+    app.president_validated_at = now
+    app.president_comment = comment or "Validation finale approuvée par la Présidence."
+    app.license_number = lic_num
+    app.qr_verify_url = verify_url
+    app.president_action_token = None
+
+    profile.license_number = lic_num
+    profile.license_status = "approved"
+    profile.license_valid_until = date(app.season_year, 12, 31)
+
+    pdf_filename = generate_license_pdf(profile, app, verify_url)
+    app.pdf_path = pdf_filename
+
+    db.add(AuditLog(
+        actor_user_id=actor_id,
+        actor_name=actor_name,
+        actor_role=actor_role,
+        action="LICENSE_APPROVED_PRESIDENT",
+        target_type="license_application",
+        target_id=str(app.id),
+        details=f"Validation finale Président. Licence générée : {lic_num}. Commentaire : {app.president_comment}",
+        ip_address=ip,
+    ))
+
+    # Send official response & license via chosen channel (Email and/or WhatsApp)!
+    scope = _license_scope_label(app)
+    subject = f"[FECODAS] Félicitations ! Votre licence {scope} {lic_num} est validée"
+    body = (
+        f"Bonjour {profile.first_name} {profile.last_name}"
+        f"{' (' + profile.athlete_nickname + ')' if profile.athlete_nickname else ''},\n\n"
+        f"Votre demande de licence {scope} {app.season_year} a reçu la double validation (Directeur Technique + Président).\n"
+        f"- Numéro officiel de licence : {lic_num}\n"
+        f"- Portée : {scope}\n"
+        f"- Validité : jusqu'au 31/12/{app.season_year}\n"
+        f"- Vérification QR Code : {verify_url}\n\n"
+        f"Connectez-vous sur le portail FECODAS pour télécharger votre carte de licence PDF avec QR Code."
+    )
+    notify_member(
+        db,
+        profile,
+        subject,
+        body,
+        channel_override=app.response_channel or None,
+        action_url=verify_url,
+        related_entity=f"license:{app.id}",
+    )
+
+
+@router.post("/apply")
+def submit_license_application(
+    payload: LicenseSubmitRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    require_write_access(user)
+    profile = (
+        db.query(MemberProfile)
+        .options(joinedload(MemberProfile.disciplines), joinedload(MemberProfile.club), joinedload(MemberProfile.user))
+        .filter(MemberProfile.user_id == user.id)
+        .first()
+    )
+    if not profile:
+        raise HTTPException(status_code=404, detail="Profil introuvable.")
+
+    if not profile.first_name or not profile.last_name:
+        raise HTTPException(status_code=400, detail="Veuillez renseigner votre nom et prénom dans votre profil avant de soumettre.")
+    if not (profile.email or profile.phone_primary or user.email or user.phone):
+        raise HTTPException(status_code=400, detail="Au moins un email ou un numéro de téléphone est obligatoire.")
+
+    season = payload.season_year or datetime.now().year
+    existing = (
+        db.query(LicenseApplication)
+        .filter(
+            LicenseApplication.profile_id == profile.id,
+            LicenseApplication.season_year == season,
+            LicenseApplication.status.in_(["pending_dt", "pending_sg", "pending_president", "approved"]),
+        )
+        .first()
+    )
+    if existing:
+        raise HTTPException(status_code=409, detail=f"Une demande ou licence existe déjà pour la saison {season} (statut : {existing.status}).")
+
+    app = LicenseApplication(
+        profile_id=profile.id,
+        season_year=season,
+        request_national_license=payload.request_national_license,
+        request_international_license=payload.request_international_license,
+        response_channel=payload.response_channel,
+        status="pending_dt",
+        applicant_note=payload.applicant_note,
+    )
+    profile.request_national_license = payload.request_national_license
+    profile.request_international_license = payload.request_international_license
+    profile.notification_channel = payload.response_channel
+    db.add(app)
+    db.flush()
+
+    dt_email = get_setting(db, "technical_director_email", settings.TECHNICAL_DIRECTOR_EMAIL)
+    dt_phone = get_setting(db, "technical_director_phone", settings.TECHNICAL_DIRECTOR_PHONE)
+    dt_token = create_validation_token(app.id, "dt", dt_email)
+    app.dt_action_token = dt_token
+    dt_direct_url = f"{settings.APP_BASE_URL}/#/direct-validate/{dt_token}"
+
+    profile.license_status = "pending_dt"
+
+    # Notify Directeur Technique by Email & WhatsApp
+    discs = ", ".join(d.name for d in (profile.disciplines or [])) or "Non spécifié"
+    scope = _license_scope_label(app)
+    nick = f" — Surnom : {profile.athlete_nickname}" if profile.athlete_nickname else ""
+    subject = f"[FECODAS] Nouvelle demande de licence {scope} #{app.id} — Validation Technique requise"
+    body = (
+        f"Monsieur le Directeur Technique,\n\n"
+        f"Une nouvelle demande de licence {season} ({scope}) a été soumise :\n"
+        f"- Candidat : {profile.first_name} {profile.last_name}{nick} ({profile.profile_category})\n"
+        f"- Licence demandée : {scope}\n"
+        f"- Réponse souhaitée via : {app.response_channel}\n"
+        f"- Club : {profile.club.name if profile.club else 'FECODAS Direct'}\n"
+        f"- Discipline(s) : {discs}\n"
+        f"- Niveau déclaré : {profile.level or '—'}\n\n"
+        f"Validez l'étape 1 directement via ce lien sécurisé : {dt_direct_url}"
+    )
+    send_email_notification(
+        db, dt_email, subject, body, recipient_name="Directeur Technique FECODAS", action_url=dt_direct_url, related_entity=f"license:{app.id}"
+    )
+    send_whatsapp_notification(
+        db, dt_phone, body, recipient_name="Directeur Technique FECODAS", subject=subject, action_url=dt_direct_url, related_entity=f"license:{app.id}"
+    )
+
+    # Confirm receipt to applicant via chosen channel
+    notify_member(
+        db,
+        profile,
+        f"[FECODAS] Demande de licence {scope} #{app.id} reçue",
+        f"Bonjour {profile.first_name}, votre demande de licence {scope} {season} a bien été soumise. Elle est en attente de la 1ère validation (Directeur Technique), puis de la validation finale (Président).",
+        channel_override=app.response_channel,
+        related_entity=f"license:{app.id}",
+    )
+
+    db.add(AuditLog(
+        actor_user_id=user.id,
+        actor_name=_actor_label(user),
+        actor_role=user.role,
+        action="LICENSE_SUBMITTED",
+        target_type="license_application",
+        target_id=str(app.id),
+        details=f"Soumission demande de licence saison {season}. Notification envoyée au Directeur Technique ({dt_email}).",
+        ip_address=request.client.host if request.client else None,
+    ))
+    db.commit()
+    db.refresh(app)
+    return serialize_application(app, db, include_tokens=False)
+
+
+@router.get("")
+def list_license_applications(
+    status_filter: Optional[str] = None,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    query = db.query(LicenseApplication).options(
+        joinedload(LicenseApplication.profile).joinedload(MemberProfile.disciplines),
+        joinedload(LicenseApplication.profile).joinedload(MemberProfile.club),
+        joinedload(LicenseApplication.profile).joinedload(MemberProfile.user),
+    )
+
+    if user.role == "danseur":
+        query = query.join(MemberProfile).filter(MemberProfile.user_id == user.id)
+    elif user.role == "entraineur":
+        query = query.join(MemberProfile).filter(MemberProfile.profile_category == "danseur")
+        if user.managed_club_id:
+            query = query.filter(MemberProfile.club_id == user.managed_club_id)
+        elif user.managed_discipline_id:
+            query = query.filter(MemberProfile.disciplines.any(Discipline.id == user.managed_discipline_id))
+
+    if status_filter:
+        query = query.filter(LicenseApplication.status == status_filter)
+
+    apps = query.order_by(LicenseApplication.submitted_at.desc()).all()
+    show_tokens = user.role in ("president", "vice_president", "directeur_technique", "secretaire_general")
+    return [serialize_application(a, db, include_tokens=show_tokens) for a in apps]
+
+
+@router.post("/{app_id}/coach-review")
+def coach_review(
+    app_id: int,
+    payload: ValidationDecisionRequest,
+    request: Request,
+    user: User = Depends(require_roles("entraineur", "directeur_technique", "president", write_required=True)),
+    db: Session = Depends(get_db),
+):
+    app = db.query(LicenseApplication).options(joinedload(LicenseApplication.profile)).filter(LicenseApplication.id == app_id).first()
+    if not app:
+        raise HTTPException(status_code=404, detail="Demande de licence introuvable.")
+    app.coach_reviewed_by = user.id
+    app.coach_reviewed_at = datetime.now(timezone.utc)
+    prefix = "[Avis favorable Entraîneur]" if payload.decision == "approve" else "[Réserve Entraîneur]"
+    app.coach_comment = f"{prefix} {payload.comment or ''}".strip()
+
+    db.add(AuditLog(
+        actor_user_id=user.id,
+        actor_name=_actor_label(user),
+        actor_role=user.role,
+        action="LICENSE_COACH_REVIEWED",
+        target_type="license_application",
+        target_id=str(app.id),
+        details=app.coach_comment,
+        ip_address=request.client.host if request.client else None,
+    ))
+    db.commit()
+    return serialize_application(app, db)
+
+
+@router.post("/{app_id}/validate-dt")
+def validate_by_dt(
+    app_id: int,
+    payload: ValidationDecisionRequest,
+    request: Request,
+    user: User = Depends(require_roles("directeur_technique", "president", write_required=True)),
+    db: Session = Depends(get_db),
+):
+    app = (
+        db.query(LicenseApplication)
+        .options(
+            joinedload(LicenseApplication.profile).joinedload(MemberProfile.disciplines),
+            joinedload(LicenseApplication.profile).joinedload(MemberProfile.club),
+            joinedload(LicenseApplication.profile).joinedload(MemberProfile.user),
+        )
+        .filter(LicenseApplication.id == app_id)
+        .first()
+    )
+    if not app:
+        raise HTTPException(status_code=404, detail="Demande introuvable.")
+    if app.status != "pending_dt":
+        raise HTTPException(status_code=400, detail=f"Cette demande n'est pas en attente de validation technique (statut actuel : {app.status}).")
+
+    now = datetime.now(timezone.utc)
+    profile = app.profile
+
+    if payload.decision == "reject":
+        app.status = "rejected"
+        app.rejected_by = user.id
+        app.rejected_at = now
+        app.rejection_reason = payload.comment or "Refusé par le Directeur Technique."
+        profile.license_status = "rejected"
+        db.add(AuditLog(
+            actor_user_id=user.id,
+            actor_name=_actor_label(user),
+            actor_role=user.role,
+            action="LICENSE_REJECTED_DT",
+            target_type="license_application",
+            target_id=str(app.id),
+            details=app.rejection_reason,
+            ip_address=request.client.host if request.client else None,
+        ))
+        notify_member(
+            db, profile,
+            f"[FECODAS] Demande de licence #{app.id} — Action requise",
+            f"Bonjour {profile.first_name}, votre demande de licence n'a pas été validée par le Directeur Technique. Motif : {app.rejection_reason}",
+            channel_override=app.response_channel,
+            related_entity=f"license:{app.id}",
+        )
+        db.commit()
+        return serialize_application(app, db)
+
+    # Approved by DT
+    app.dt_validated_by = user.id
+    app.dt_validated_at = now
+    app.dt_comment = payload.comment or "Niveau sportif et discipline validés."
+    app.dt_action_token = None
+
+    require_sg = get_setting(db, "require_sg_step", "false").lower() == "true"
+    if require_sg:
+        app.status = "pending_sg"
+        profile.license_status = "pending_sg"
+        sg_email = get_setting(db, "sg_email", settings.SG_EMAIL)
+        sg_phone = get_setting(db, "sg_phone", settings.SG_PHONE)
+        msg = f"Le dossier de licence #{app.id} ({profile.first_name} {profile.last_name}) a été validé par le Directeur Technique et attend votre contrôle administratif (SG)."
+        send_email_notification(db, sg_email, f"[FECODAS] Contrôle administratif SG requis (#{app.id})", msg, recipient_name="Secrétaire Général", related_entity=f"license:{app.id}")
+        send_whatsapp_notification(db, sg_phone, msg, recipient_name="Secrétaire Général", subject=f"Contrôle SG #{app.id}", related_entity=f"license:{app.id}")
+    else:
+        app.status = "pending_president"
+        profile.license_status = "pending_president"
+        _notify_president_for_final_validation(db, app, profile)
+
+    notify_member(
+        db, profile,
+        f"[FECODAS] Étape 1 validée — Licence #{app.id}",
+        f"Bonjour {profile.first_name}, le Directeur Technique a validé votre dossier technique. Votre demande passe maintenant à l'étape finale ({'Secrétaire Général puis Président' if require_sg else 'Validation finale du Président'}).",
+        channel_override=app.response_channel,
+        related_entity=f"license:{app.id}",
+    )
+
+    db.add(AuditLog(
+        actor_user_id=user.id,
+        actor_name=_actor_label(user),
+        actor_role=user.role,
+        action="LICENSE_VALIDATED_DT",
+        target_type="license_application",
+        target_id=str(app.id),
+        details=f"Étape 1 (Directeur Technique) validée → statut {app.status}. Commentaire : {app.dt_comment}",
+        ip_address=request.client.host if request.client else None,
+    ))
+    db.commit()
+    return serialize_application(app, db, include_tokens=True)
+
+
+@router.post("/{app_id}/validate-sg")
+def validate_by_sg(
+    app_id: int,
+    payload: ValidationDecisionRequest,
+    request: Request,
+    user: User = Depends(require_roles("secretaire_general", "president", write_required=True)),
+    db: Session = Depends(get_db),
+):
+    app = (
+        db.query(LicenseApplication)
+        .options(
+            joinedload(LicenseApplication.profile).joinedload(MemberProfile.disciplines),
+            joinedload(LicenseApplication.profile).joinedload(MemberProfile.club),
+            joinedload(LicenseApplication.profile).joinedload(MemberProfile.user),
+        )
+        .filter(LicenseApplication.id == app_id)
+        .first()
+    )
+    if not app:
+        raise HTTPException(status_code=404, detail="Demande introuvable.")
+    if app.status not in ("pending_sg", "pending_president"):
+        raise HTTPException(status_code=400, detail=f"Contrôle administratif non applicable à ce statut ({app.status}).")
+
+    now = datetime.now(timezone.utc)
+    profile = app.profile
+    if payload.decision == "reject":
+        app.status = "rejected"
+        app.rejected_by = user.id
+        app.rejected_at = now
+        app.rejection_reason = payload.comment or "Dossier administratif non conforme (Secrétaire Général)."
+        profile.license_status = "rejected"
+        notify_member(
+            db, profile,
+            f"[FECODAS] Dossier administratif #{app.id} à corriger",
+            f"Bonjour {profile.first_name}, le Secrétariat Général demande une correction : {app.rejection_reason}",
+            channel_override=app.response_channel,
+            related_entity=f"license:{app.id}",
+        )
+        db.add(AuditLog(
+            actor_user_id=user.id,
+            actor_name=_actor_label(user),
+            actor_role=user.role,
+            action="LICENSE_REJECTED_SG",
+            target_type="license_application",
+            target_id=str(app.id),
+            details=app.rejection_reason,
+            ip_address=request.client.host if request.client else None,
+        ))
+        db.commit()
+        return serialize_application(app, db)
+
+    app.sg_validated_by = user.id
+    app.sg_validated_at = now
+    app.sg_comment = payload.comment or "Conformité administrative (pièce d'identité, photo, coordonnées) vérifiée."
+    if app.status == "pending_sg":
+        app.status = "pending_president"
+        profile.license_status = "pending_president"
+        _notify_president_for_final_validation(db, app, profile)
+
+    db.add(AuditLog(
+        actor_user_id=user.id,
+        actor_name=_actor_label(user),
+        actor_role=user.role,
+        action="LICENSE_VALIDATED_SG",
+        target_type="license_application",
+        target_id=str(app.id),
+        details=app.sg_comment,
+        ip_address=request.client.host if request.client else None,
+    ))
+    db.commit()
+    return serialize_application(app, db, include_tokens=True)
+
+
+@router.post("/{app_id}/validate-president")
+def validate_by_president(
+    app_id: int,
+    payload: ValidationDecisionRequest,
+    request: Request,
+    user: User = Depends(require_roles("president", "vice_president", write_required=True)),
+    db: Session = Depends(get_db),
+):
+    app = (
+        db.query(LicenseApplication)
+        .options(
+            joinedload(LicenseApplication.profile).joinedload(MemberProfile.disciplines),
+            joinedload(LicenseApplication.profile).joinedload(MemberProfile.club),
+            joinedload(LicenseApplication.profile).joinedload(MemberProfile.user),
+        )
+        .filter(LicenseApplication.id == app_id)
+        .first()
+    )
+    if not app:
+        raise HTTPException(status_code=404, detail="Demande introuvable.")
+    if app.status != "pending_president":
+        raise HTTPException(
+            status_code=400,
+            detail=f"La validation finale Président requiert la validation préalable du Directeur Technique (statut actuel : {app.status}).",
+        )
+
+    ip = request.client.host if request.client else None
+    if payload.decision == "reject":
+        app.status = "rejected"
+        app.rejected_by = user.id
+        app.rejected_at = datetime.now(timezone.utc)
+        app.rejection_reason = payload.comment or "Refusé lors de la validation finale par la Présidence."
+        app.profile.license_status = "rejected"
+        notify_member(
+            db, app.profile,
+            f"[FECODAS] Décision sur votre demande de licence #{app.id}",
+            f"Bonjour {app.profile.first_name}, votre demande de licence n'a pas été approuvée par la Présidence. Motif : {app.rejection_reason}",
+            channel_override=app.response_channel,
+            related_entity=f"license:{app.id}",
+        )
+        db.add(AuditLog(
+            actor_user_id=user.id,
+            actor_name=_actor_label(user),
+            actor_role=user.role,
+            action="LICENSE_REJECTED_PRESIDENT",
+            target_type="license_application",
+            target_id=str(app.id),
+            details=app.rejection_reason,
+            ip_address=ip,
+        ))
+        db.commit()
+        return serialize_application(app, db)
+
+    _finalize_president_approval(db, app, user.id, _actor_label(user), user.role, payload.comment, ip=ip)
+    db.commit()
+    return serialize_application(app, db)
+
+
+@router.get("/direct-validate/{token}")
+def inspect_direct_validation_link(token: str, db: Session = Depends(get_db)):
+    data = decode_validation_token(token)
+    app = (
+        db.query(LicenseApplication)
+        .options(
+            joinedload(LicenseApplication.profile).joinedload(MemberProfile.disciplines),
+            joinedload(LicenseApplication.profile).joinedload(MemberProfile.club),
+            joinedload(LicenseApplication.profile).joinedload(MemberProfile.user),
+        )
+        .filter(LicenseApplication.id == data["app_id"])
+        .first()
+    )
+    if not app:
+        raise HTTPException(status_code=404, detail="Dossier de licence introuvable.")
+    return {
+        "stage": data["stage"],
+        "target_email": data["email"],
+        "application": serialize_application(app, db),
+    }
+
+
+@router.post("/direct-validate/{token}")
+def execute_direct_validation_link(
+    token: str,
+    payload: ValidationDecisionRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    data = decode_validation_token(token)
+    app = (
+        db.query(LicenseApplication)
+        .options(
+            joinedload(LicenseApplication.profile).joinedload(MemberProfile.disciplines),
+            joinedload(LicenseApplication.profile).joinedload(MemberProfile.club),
+            joinedload(LicenseApplication.profile).joinedload(MemberProfile.user),
+        )
+        .filter(LicenseApplication.id == data["app_id"])
+        .first()
+    )
+    if not app:
+        raise HTTPException(status_code=404, detail="Dossier introuvable.")
+
+    stage = data["stage"]
+    ip = request.client.host if request.client else None
+
+    if stage == "dt":
+        if app.status != "pending_dt":
+            raise HTTPException(status_code=400, detail="Ce dossier a déjà été traité à l'étape Directeur Technique.")
+        if payload.decision == "reject":
+            app.status = "rejected"
+            app.rejected_at = datetime.now(timezone.utc)
+            app.rejection_reason = payload.comment or "Refusé via lien email Directeur Technique."
+            app.profile.license_status = "rejected"
+            app.dt_action_token = None
+            notify_member(db, app.profile, f"[FECODAS] Demande #{app.id} refusée", app.rejection_reason, related_entity=f"license:{app.id}")
+        else:
+            app.dt_validated_at = datetime.now(timezone.utc)
+            app.dt_comment = payload.comment or "Validé par le Directeur Technique via lien sécurisé."
+            app.dt_action_token = None
+            require_sg = get_setting(db, "require_sg_step", "false").lower() == "true"
+            app.status = "pending_sg" if require_sg else "pending_president"
+            app.profile.license_status = app.status
+            if not require_sg:
+                _notify_president_for_final_validation(db, app, app.profile)
+            db.add(AuditLog(
+                actor_name=f"Directeur Technique ({data['email']})",
+                actor_role="directeur_technique",
+                action="LICENSE_VALIDATED_DT_EMAIL_LINK",
+                target_type="license_application",
+                target_id=str(app.id),
+                details=app.dt_comment,
+                ip_address=ip,
+            ))
+        db.commit()
+        return serialize_application(app, db)
+
+    if stage == "president":
+        if app.status != "pending_president":
+            raise HTTPException(status_code=400, detail="Ce dossier n'est plus en attente de validation finale Président.")
+        if payload.decision == "reject":
+            app.status = "rejected"
+            app.rejected_at = datetime.now(timezone.utc)
+            app.rejection_reason = payload.comment or "Refusé via lien sécurisé Président."
+            app.profile.license_status = "rejected"
+            app.president_action_token = None
+            notify_member(db, app.profile, f"[FECODAS] Décision licence #{app.id}", app.rejection_reason, related_entity=f"license:{app.id}")
+        else:
+            _finalize_president_approval(
+                db, app, None, f"Président FECODAS ({data['email']})", "president",
+                payload.comment or "Validé par le Président via lien sécurisé email.", ip=ip,
+            )
+        db.commit()
+        return serialize_application(app, db)
+
+    raise HTTPException(status_code=400, detail="Étape de validation inconnue.")
+
+
+@router.get("/{app_id}/pdf")
+def download_license_pdf(
+    app_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    app = (
+        db.query(LicenseApplication)
+        .options(
+            joinedload(LicenseApplication.profile).joinedload(MemberProfile.disciplines),
+            joinedload(LicenseApplication.profile).joinedload(MemberProfile.club),
+        )
+        .filter(LicenseApplication.id == app_id)
+        .first()
+    )
+    if not app or app.status != "approved" or not app.license_number:
+        raise HTTPException(status_code=404, detail="Licence officielle non encore émise.")
+
+    if user.role == "danseur" and app.profile.user_id != user.id:
+        raise HTTPException(status_code=403, detail="Vous ne pouvez télécharger que votre propre licence.")
+
+    filepath = GENERATED_PDFS_DIR / Path(app.pdf_path).name if app.pdf_path else None
+    if not filepath or not filepath.exists():
+        verify_url = app.qr_verify_url or f"{settings.APP_BASE_URL}/#/verify/{app.license_number}"
+        fname = generate_license_pdf(app.profile, app, verify_url)
+        app.pdf_path = fname
+        db.commit()
+        filepath = GENERATED_PDFS_DIR / fname
+
+    return FileResponse(str(filepath), media_type="application/pdf", filename=f"Licence_FECODAS_{app.license_number}.pdf")
+
+
+@router.get("/verify/{license_number}")
+def verify_license_public(license_number: str, db: Session = Depends(get_db)):
+    """Public QR Code verification endpoint (no authentication required)."""
+    clean_num = license_number.strip().upper()
+    profile = (
+        db.query(MemberProfile)
+        .options(joinedload(MemberProfile.disciplines), joinedload(MemberProfile.club))
+        .filter(MemberProfile.license_number == clean_num)
+        .first()
+    )
+    if not profile:
+        return {"valid": False, "license_number": clean_num, "message": "Licence introuvable dans le registre officiel FECODAS."}
+
+    today = date.today()
+    is_valid = profile.license_status == "approved" and (profile.license_valid_until is None or profile.license_valid_until >= today)
+    return {
+        "valid": is_valid,
+        "license_number": profile.license_number,
+        "status": "ACTIVE" if is_valid else "EXPIRÉE / INACTIVE",
+        "full_name": f"{profile.first_name} {profile.last_name}".strip(),
+        "athlete_nickname": profile.athlete_nickname,
+        "request_national_license": bool(profile.request_national_license),
+        "request_international_license": bool(profile.request_international_license),
+        "category": profile.profile_category,
+        "sub_category": profile.sub_category,
+        "club": profile.club.name if profile.club else "FECODAS Direct",
+        "disciplines": [d.name for d in (profile.disciplines or [])],
+        "level": profile.level,
+        "wdsf_license_id": profile.wdsf_license_id,
+        "nationality": profile.nationality,
+        "valid_until": profile.license_valid_until.isoformat() if profile.license_valid_until else None,
+        "photo_url": f"/api/uploads/{profile.photo_path}" if profile.photo_path else None,
+    }

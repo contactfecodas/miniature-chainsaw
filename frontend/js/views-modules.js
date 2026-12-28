@@ -1,0 +1,1192 @@
+// Module Views: Events & WDSF Calendar, Payments & Accounting, Members & RBAC, Bulk Messaging & Outbox, Admin & Audit
+
+window.ViewsModules = {
+  _calMonth: new Date().getMonth(),
+  _calYear: new Date().getFullYear(),
+  _calViewMode: 'list', // list | grid
+
+  // ---------------------------------------------------------------------------
+  // 1. EVENTS, COMPETITIONS & WDSF CALENDAR
+  // ---------------------------------------------------------------------------
+  async renderEvents(container, isPublic = false) {
+    const permissions = isPublic ? {} : window.AppState.session.permissions;
+    container.innerHTML = `<div class="card">Chargement du calendrier FECODAS &amp; WDSF...</div>`;
+    try {
+      const events = await API.request(isPublic ? '/api/events/public' : '/api/events');
+      const publicCalUrl = `${window.location.origin}/#/public-calendar`;
+      const fed = (!isPublic && window.AppState.session && window.AppState.session.federation) || {};
+      const wdsfInfoUrl = fed.wdsf_info_url || 'https://www.worlddancesport.org/';
+      const wdsfCalUrl = fed.wdsf_calendar_url || 'https://www.worlddancesport.org/Calendar/Competition';
+
+      container.innerHTML = `
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Calendrier Officiel FECODAS &amp; WDSF</div>
+              <div class="card-subtitle">Compétitions, présélections nationales, stages et circuit international WDSF</div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <a class="btn btn-primary btn-sm" href="${esc(wdsfInfoUrl)}" target="_blank" rel="noopener">🌐 Infos WDSF</a>
+              <a class="btn btn-gold btn-sm" href="${esc(wdsfCalUrl)}" target="_blank" rel="noopener">🗓️ Calendrier Officiel WDSF</a>
+              <button class="btn btn-outline btn-sm" id="btn-toggle-calview">
+                ${this._calViewMode === 'list' ? '📅 Vue Mensuelle' : '📋 Vue Liste'}
+              </button>
+              <a class="btn btn-outline btn-sm" href="/api/events/export/pdf" target="_blank">📄 PDF</a>
+              <a class="btn btn-outline btn-sm" href="/api/events/export/ical" target="_blank">📆 iCal (.ics)</a>
+              <button class="btn btn-outline btn-sm" id="btn-copy-pubcal">🔗 Lien public</button>
+              ${permissions.can_manage_events ? `
+                <button class="btn btn-royal btn-sm" id="btn-sync-wdsf">🔄 Sync WDSF</button>
+                <button class="btn btn-success btn-sm" id="btn-create-event">+ Nouvel événement</button>
+              ` : ''}
+            </div>
+          </div>
+
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+            <select class="form-control" id="ev-filter-source" style="max-width:210px;">
+              <option value="">Toutes sources (FECODAS + WDSF)</option>
+              <option value="FECODAS">National (FECODAS)</option>
+              <option value="WDSF">International (WDSF)</option>
+            </select>
+            <input class="form-control" id="ev-search" placeholder="Rechercher par titre, ville, discipline..." style="max-width:300px;" />
+          </div>
+
+          <div id="events-display-area"></div>
+        </div>
+      `;
+
+      const renderArea = () => {
+        const src = document.getElementById('ev-filter-source').value;
+        const q = document.getElementById('ev-search').value.trim().toLowerCase();
+        const filtered = events.filter((e) => {
+          if (src && e.source !== src) return false;
+          if (q && !`${e.title} ${e.location} ${e.disciplines_text || ''} ${e.country}`.toLowerCase().includes(q)) return false;
+          return true;
+        });
+
+        const area = document.getElementById('events-display-area');
+        if (this._calViewMode === 'grid') {
+          area.innerHTML = this._buildMonthGrid(filtered);
+          return;
+        }
+
+        area.innerHTML = filtered.map((ev) => `
+          <div style="border:1px solid var(--border);border-radius:12px;padding:16px;margin-bottom:12px;">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+              <div>
+                <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:4px;">
+                  <span class="badge ${ev.source === 'WDSF' ? 'badge-gold' : 'badge-navy'}">${esc(ev.source)}</span>
+                  <span class="badge badge-blue">${esc(ev.event_type)}</span>
+                  <span class="badge badge-gray">${ev.fee_amount > 0 ? ev.fee_amount + ' ' + ev.currency : 'Gratuit'}</span>
+                </div>
+                <div style="font-size:1.05rem;font-weight:800;color:var(--navy);">${esc(ev.title)}</div>
+                <div style="font-size:0.84rem;color:var(--text);margin-top:4px;">
+                  📅 <b>${fmtDate(ev.start_date)}</b>${ev.end_date ? ' → ' + fmtDate(ev.end_date) : ''} • 📍 ${esc(ev.location)} (${esc(ev.country)})
+                </div>
+                <div style="font-size:0.8rem;color:var(--muted);margin-top:3px;">
+                  Disciplines : ${esc(ev.disciplines_text || 'Toutes')} • Inscrits : <b>${ev.registrations_count}</b>${ev.max_participants ? '/' + ev.max_participants : ''}
+                </div>
+                ${ev.description ? `<p style="font-size:0.84rem;color:#334155;margin-top:6px;">${esc(ev.description)}</p>` : ''}
+              </div>
+              <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end;">
+                ${!isPublic ? (
+                  ev.my_registration
+                    ? `<div>${statusBadge(ev.my_registration.status)}</div><div style="font-size:0.75rem;color:var(--muted);">${esc(ev.my_registration.discipline_name || '')}</div>`
+                    : (permissions.can_write ? `<button class="btn btn-primary btn-sm" onclick="ViewsModules.openRegisterEventModal(${ev.id}, '${esc(ev.title)}', '${esc(fmtDate(ev.start_date))}')">S'inscrire à cette compétition</button>` : '')
+                ) : ''}
+                ${!isPublic && (permissions.can_manage_events || window.AppState.session.user.role === 'entraineur')
+                  ? `<button class="btn btn-outline btn-sm" onclick="ViewsModules.openEventRegistrationsModal(${ev.id}, '${esc(ev.title)}')">Gérer les inscrits (${ev.registrations_count})</button>` : ''}
+              </div>
+            </div>
+          </div>
+        `).join('') || '<p class="card-subtitle">Aucun événement trouvé.</p>';
+      };
+
+      document.getElementById('ev-filter-source').onchange = renderArea;
+      document.getElementById('ev-search').oninput = renderArea;
+      document.getElementById('btn-toggle-calview').onclick = () => {
+        this._calViewMode = this._calViewMode === 'list' ? 'grid' : 'list';
+        this.renderEvents(container, isPublic);
+      };
+      document.getElementById('btn-copy-pubcal').onclick = () => {
+        navigator.clipboard?.writeText(publicCalUrl);
+        showToast(`Lien public copié : ${publicCalUrl}`, 'success');
+      };
+
+      const btnCreate = document.getElementById('btn-create-event');
+      if (btnCreate) btnCreate.onclick = () => this.openCreateEventModal(container);
+      const btnSync = document.getElementById('btn-sync-wdsf');
+      if (btnSync) btnSync.onclick = () => this.openSyncWdsfModal(container);
+
+      renderArea();
+    } catch (err) {
+      container.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`;
+    }
+  },
+
+  _buildMonthGrid(events) {
+    const year = this._calYear, month = this._calMonth;
+    const firstDay = new Date(year, month, 1);
+    const startOffset = (firstDay.getDay() + 6) % 7; // Monday = 0
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const monthName = firstDay.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+
+    const cells = [];
+    for (let i = 0; i < startOffset; i++) cells.push('<div class="cal-cell other"></div>');
+    for (let d = 1; d <= daysInMonth; d++) {
+      const dayEvents = events.filter((ev) => {
+        const dt = new Date(ev.start_date);
+        return dt.getFullYear() === year && dt.getMonth() === month && dt.getDate() === d;
+      });
+      cells.push(`
+        <div class="cal-cell">
+          <div style="font-weight:700;">${d}</div>
+          ${dayEvents.map((ev) => `<div class="cal-ev-dot ${ev.source === 'WDSF' ? 'wdsf' : 'fecodas'}" title="${esc(ev.title)} (${esc(ev.location)})">${esc(ev.title)}</div>`).join('')}
+        </div>
+      `);
+    }
+    return `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <button class="btn btn-outline btn-sm" onclick="ViewsModules._shiftMonth(-1)">◀ Précédent</button>
+        <div style="font-weight:800;text-transform:capitalize;color:var(--navy);">${esc(monthName)}</div>
+        <button class="btn btn-outline btn-sm" onclick="ViewsModules._shiftMonth(1)">Suivant ▶</button>
+      </div>
+      <div class="cal-grid">
+        ${['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'].map((h) => `<div class="cal-head">${h}</div>`).join('')}
+        ${cells.join('')}
+      </div>
+    `;
+  },
+
+  _shiftMonth(delta) {
+    this._calMonth += delta;
+    if (this._calMonth < 0) { this._calMonth = 11; this._calYear--; }
+    if (this._calMonth > 11) { this._calMonth = 0; this._calYear++; }
+    const target = document.getElementById('page-content') || document.getElementById('public-cal-container');
+    if (target) this.renderEvents(target, target.id === 'public-cal-container');
+  },
+
+  openRegisterEventModal(eventId, title, dateStr) {
+    const profile = window.AppState.session.profile;
+    openModal(`
+      <div class="card-header">
+        <div>
+          <div class="card-title">Inscription à la compétition</div>
+          <div class="card-subtitle">${esc(title)} — Date : <b>${esc(dateStr)}</b></div>
+        </div>
+        <button class="btn btn-outline btn-sm" onclick="closeModal()">✕</button>
+      </div>
+      <form id="ev-reg-form">
+        <div class="form-group">
+          <label class="form-label">Discipline choisie *</label>
+          <input class="form-control" name="discipline_name" required value="${esc((profile.disciplines[0] && profile.disciplines[0].name) || 'Break / Breaking')}" />
+        </div>
+        <div class="form-group">
+          <label class="form-label">Catégorie / Division (ex: Senior 1v1, Junior, Couple Latine)</label>
+          <input class="form-control" name="category_division" placeholder="Senior / Adulte" />
+        </div>
+        <div class="form-group">
+          <label class="form-label">Remarque / partenaire éventuel</label>
+          <textarea class="form-control" name="notes"></textarea>
+        </div>
+        <button class="btn btn-primary btn-block" type="submit">Valider mon inscription (${esc(dateStr)})</button>
+      </form>
+    `);
+    document.getElementById('ev-reg-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        await API.request(`/api/events/${eventId}/register`, {
+          method: 'POST',
+          body: JSON.stringify({
+            discipline_name: fd.get('discipline_name'),
+            category_division: fd.get('category_division') || null,
+            notes: fd.get('notes') || null
+          })
+        });
+        closeModal();
+        showToast('Inscription confirmée ! Notification envoyée.', 'success');
+        this.renderEvents(document.getElementById('page-content'));
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    };
+  },
+
+  async openEventRegistrationsModal(eventId, title) {
+    const canWrite = window.AppState.session.permissions.can_write;
+    openModal(`<div class="card-title">Chargement des inscrits...</div>`);
+    try {
+      const regs = await API.request(`/api/events/${eventId}/registrations`);
+      openModal(`
+        <div class="card-header">
+          <div>
+            <div class="card-title">Participants — ${esc(title)}</div>
+            <div class="card-subtitle">${regs.length} athlète(s) inscrit(s)</div>
+          </div>
+          <button class="btn btn-outline btn-sm" onclick="closeModal()">✕</button>
+        </div>
+        ${regs.length === 0 ? '<p class="card-subtitle">Aucun inscrit pour le moment.</p>' : `
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>Athlète</th><th>Discipline</th><th>Statut</th><th>Action</th></tr></thead>
+              <tbody>
+                ${regs.map((r) => `
+                  <tr>
+                    <td><b>${esc(r.member_name)}</b><br/><span style="font-size:0.74rem;color:var(--muted);">${esc(r.club_name)} • ${esc(r.license_number || 'Sans licence')}</span></td>
+                    <td>${esc(r.discipline_name || '—')}<br/><span style="font-size:0.74rem;color:var(--muted);">${esc(r.category_division || '')}</span></td>
+                    <td>${statusBadge(r.status)}</td>
+                    <td>
+                      ${canWrite ? `
+                        <select class="form-control" style="padding:5px;font-size:0.78rem;" onchange="ViewsModules.updateRegStatus(${r.id}, this.value, ${eventId}, '${esc(title)}')">
+                          ${['inscrit', 'preselectionne', 'qualifie', 'forfait', 'refuse'].map((s) => `<option value="${s}" ${r.status === s ? 'selected' : ''}>${s}</option>`).join('')}
+                        </select>
+                      ` : '—'}
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        `}
+      `);
+    } catch (err) {
+      showToast(err.message, 'error');
+      closeModal();
+    }
+  },
+
+  async updateRegStatus(regId, status, eventId, title) {
+    try {
+      await API.request(`/api/events/registrations/${regId}/status`, {
+        method: 'PUT',
+        body: JSON.stringify({ status })
+      });
+      showToast(`Statut mis à jour : ${status}`, 'success');
+      this.openEventRegistrationsModal(eventId, title);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  },
+
+  openCreateEventModal(container) {
+    openModal(`
+      <div class="card-header">
+        <div class="card-title">Ajouter un événement / compétition</div>
+        <button class="btn btn-outline btn-sm" onclick="closeModal()">✕</button>
+      </div>
+      <form id="create-ev-form">
+        <div class="form-group">
+          <label class="form-label">Titre *</label>
+          <input class="form-control" name="title" required placeholder="Ex: Open International de Kinshasa 2026" />
+        </div>
+        <div class="grid-2">
+          <div class="form-group">
+            <label class="form-label">Type</label>
+            <select class="form-control" name="event_type">
+              <option value="competition">Compétition</option>
+              <option value="preselection">Présélection</option>
+              <option value="qualification">Qualification nationale</option>
+              <option value="stage">Stage / Formation</option>
+              <option value="wdsf_international">WDSF International</option>
+              <option value="assemblee">Assemblée fédérale</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Source</label>
+            <select class="form-control" name="source">
+              <option value="FECODAS">FECODAS (National)</option>
+              <option value="WDSF">WDSF (International)</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="form-group">
+            <label class="form-label">Date début *</label>
+            <input class="form-control" type="datetime-local" name="start_date" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Date fin</label>
+            <input class="form-control" type="datetime-local" name="end_date" />
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="form-group">
+            <label class="form-label">Lieu *</label>
+            <input class="form-control" name="location" value="Kinshasa" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Pays</label>
+            <input class="form-control" name="country" value="RDC" />
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="form-group">
+            <label class="form-label">Disciplines concernées</label>
+            <input class="form-control" name="disciplines_text" placeholder="Breaking, Latine, Standard..." />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Frais d'inscription (USD)</label>
+            <input class="form-control" type="number" step="0.5" name="fee_amount" value="20" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Description</label>
+          <textarea class="form-control" name="description"></textarea>
+        </div>
+        <button class="btn btn-primary btn-block" type="submit">Publier dans le calendrier</button>
+      </form>
+    `);
+    document.getElementById('create-ev-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        await API.request('/api/events', {
+          method: 'POST',
+          body: JSON.stringify({
+            title: fd.get('title'),
+            event_type: fd.get('event_type'),
+            source: fd.get('source'),
+            start_date: fd.get('start_date'),
+            end_date: fd.get('end_date') || null,
+            location: fd.get('location'),
+            country: fd.get('country'),
+            disciplines_text: fd.get('disciplines_text') || null,
+            fee_amount: parseFloat(fd.get('fee_amount') || '0'),
+            description: fd.get('description') || null
+          })
+        });
+        closeModal();
+        showToast('Événement publié dans le calendrier !', 'success');
+        this.renderEvents(container);
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    };
+  },
+
+  openSyncWdsfModal(container) {
+    openModal(`
+      <div class="card-header">
+        <div class="card-title">Synchroniser le Calendrier WDSF (iCal)</div>
+        <button class="btn btn-outline btn-sm" onclick="closeModal()">✕</button>
+      </div>
+      <div class="form-group">
+        <label class="form-label">1. Synchroniser depuis l'URL iCal WDSF</label>
+        <input class="form-control" id="wdsf-url-in" value="https://www.worlddancesport.org/Calendar/Competition/Calendar.ics" />
+      </div>
+      <button class="btn btn-royal btn-block" id="btn-run-wdsf-url" style="margin-bottom:14px;">Importer / Synchroniser flux WDSF</button>
+      <hr style="border:none;border-top:1px solid var(--border);margin:14px 0;"/>
+      <div class="form-group">
+        <label class="form-label">2. Ou importer un fichier .ics local</label>
+        <input class="form-control" type="file" id="wdsf-ics-file" accept=".ics,text/calendar" />
+      </div>
+      <button class="btn btn-outline btn-block" id="btn-run-wdsf-file">Importer fichier .ics</button>
+    `);
+    document.getElementById('btn-run-wdsf-url').onclick = async () => {
+      try {
+        const res = await API.request('/api/events/import-ical-url', {
+          method: 'POST',
+          body: JSON.stringify({ url: document.getElementById('wdsf-url-in').value.trim(), source: 'WDSF' })
+        });
+        closeModal();
+        showToast(`Calendrier WDSF synchronisé : ${res.created} ajouté(s), ${res.updated} mis à jour.`, 'success');
+        this.renderEvents(container);
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    };
+    document.getElementById('btn-run-wdsf-file').onclick = async () => {
+      const f = document.getElementById('wdsf-ics-file').files[0];
+      if (!f) return showToast('Sélectionnez un fichier .ics', 'error');
+      const fd = new FormData();
+      fd.append('file', f);
+      try {
+        const res = await API.request('/api/events/import-ical-file?source=WDSF', { method: 'POST', body: fd });
+        closeModal();
+        showToast(`Import iCal réussi : ${res.created} ajouté(s), ${res.updated} mis à jour.`, 'success');
+        this.renderEvents(container);
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    };
+  },
+
+  // ---------------------------------------------------------------------------
+  // 2. PAYMENTS & ACCOUNTING DASHBOARD
+  // ---------------------------------------------------------------------------
+  async renderFinance(container) {
+    const { permissions } = window.AppState.session;
+    container.innerHTML = `<div class="card">Chargement du module Paiements &amp; Trésorerie...</div>`;
+    try {
+      const [payInfo, payments, summary, expenses] = await Promise.all([
+        API.request('/api/finance/payment-info'),
+        API.request('/api/finance/payments'),
+        permissions.can_view_finance ? API.request('/api/finance/dashboard') : Promise.resolve(null),
+        permissions.can_view_finance ? API.request('/api/finance/expenses') : Promise.resolve([])
+      ]);
+
+      container.innerHTML = `
+        ${!permissions.can_write ? `<div class="alert alert-warn">🔒 ${esc(t('read_only_notice'))}</div>` : ''}
+
+        ${summary ? `
+          <div class="grid-4" style="margin-bottom:18px;">
+            <div class="kpi-card green">
+              <div class="kpi-label">Recettes Validées</div>
+              <div class="kpi-value">${summary.total_revenue.toFixed(2)} $</div>
+              <div class="kpi-sub">Licences: ${summary.revenue_by_type.licence}$ • Cotis: ${summary.revenue_by_type.cotisation}$ • Évén: ${summary.revenue_by_type.evenement}$</div>
+            </div>
+            <div class="kpi-card gold">
+              <div class="kpi-label">En attente Trésorier</div>
+              <div class="kpi-value">${summary.pending_revenue.toFixed(2)} $</div>
+              <div class="kpi-sub">${summary.pending_count} paiement(s) à vérifier</div>
+            </div>
+            <div class="kpi-card red">
+              <div class="kpi-label">Total Dépenses</div>
+              <div class="kpi-value">${summary.total_expenses.toFixed(2)} $</div>
+              <div class="kpi-sub">Sorties comptables</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Balance en Temps Réel</div>
+              <div class="kpi-value" style="color:${summary.balance >= 0 ? 'var(--green)' : 'var(--red)'};">${summary.balance.toFixed(2)} $</div>
+              <div class="kpi-sub">Solde net fédéral</div>
+            </div>
+          </div>
+        ` : ''}
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Paiements (Licences, Cotisations &amp; Compétitions)</div>
+              <div class="card-subtitle">Mobile Money RDC (M-Pesa, Airtel Money, Orange Money), Carte Bancaire ou Virement avec justificatif</div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              ${permissions.can_write ? `<button class="btn btn-gold btn-sm" id="btn-new-payment">+ Effectuer un paiement</button>` : ''}
+              ${permissions.can_view_finance ? `
+                <a class="btn btn-outline btn-sm" href="${API.downloadUrl('/api/finance/export/csv')}" target="_blank">CSV</a>
+                <a class="btn btn-outline btn-sm" href="${API.downloadUrl('/api/finance/export/excel')}" target="_blank">Excel (.xlsx)</a>
+                <a class="btn btn-outline btn-sm" href="${API.downloadUrl('/api/finance/export/pdf')}" target="_blank">Rapport PDF</a>
+              ` : ''}
+            </div>
+          </div>
+
+          <div class="alert" style="font-size:0.82rem;">
+            <b>Coordonnées officielles FECODAS :</b> ${esc(payInfo.bank_name)} — IBAN : <code>${esc(payInfo.bank_iban)}</code><br/>
+            <b>Mobile Money RDC :</b> M-Pesa <code>${esc(payInfo.mobile_money.mpesa)}</code> • Airtel Money <code>${esc(payInfo.mobile_money.airtel_money)}</code> • Orange Money <code>${esc(payInfo.mobile_money.orange_money)}</code>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr><th>Reçu</th><th>Membre</th><th>Type / Libellé</th><th>Méthode &amp; Réf</th><th>Montant</th><th>Statut</th><th>Actions</th></tr>
+              </thead>
+              <tbody>
+                ${payments.map((p) => `
+                  <tr>
+                    <td><b>${esc(p.receipt_number)}</b><br/><span style="font-size:0.74rem;color:var(--muted);">${fmtDate(p.created_at)}</span></td>
+                    <td>${esc(p.member_name)}</td>
+                    <td><span class="badge badge-navy">${esc(p.payment_type)}</span><br/>${esc(p.description)}</td>
+                    <td>${esc(p.method)}<br/><span style="font-size:0.74rem;color:var(--muted);">${esc(p.external_reference || p.payer_phone || '—')}</span></td>
+                    <td><b>${p.amount.toFixed(2)} ${esc(p.currency)}</b></td>
+                    <td>${statusBadge(p.status)}</td>
+                    <td style="white-space:nowrap;">
+                      <a class="btn btn-outline btn-sm" href="${API.downloadUrl(p.receipt_pdf_url)}" target="_blank">Reçu PDF</a>
+                      ${p.proof_url ? `<a class="btn btn-outline btn-sm" href="${esc(p.proof_url)}" target="_blank">Preuve</a>` : ''}
+                      ${permissions.can_manage_finance && p.status === 'pending'
+                        ? `<button class="btn btn-success btn-sm" onclick="ViewsModules.validatePayment(${p.id}, 'confirm')">✓ Valider</button>
+                           <button class="btn btn-danger btn-sm" onclick="ViewsModules.validatePayment(${p.id}, 'reject')">✗</button>` : ''}
+                    </td>
+                  </tr>
+                `).join('') || '<tr><td colspan="7" class="card-subtitle">Aucun paiement enregistré.</td></tr>'}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        ${permissions.can_view_finance ? `
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <div class="card-title">Dépenses Fédérales</div>
+                <div class="card-subtitle">Suivi comptable des sorties de trésorerie</div>
+              </div>
+              ${permissions.can_manage_finance ? `<button class="btn btn-danger btn-sm" id="btn-new-expense">+ Enregistrer une dépense</button>` : ''}
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th>Date</th><th>Catégorie</th><th>Bénéficiaire</th><th>Description</th><th>Montant</th></tr></thead>
+                <tbody>
+                  ${expenses.map((e) => `
+                    <tr>
+                      <td>${fmtDate(e.expense_date)}</td>
+                      <td><span class="badge badge-gray">${esc(e.category)}</span></td>
+                      <td>${esc(e.beneficiary || '—')}</td>
+                      <td>${esc(e.description)}</td>
+                      <td style="color:var(--red);font-weight:700;">-${e.amount.toFixed(2)} ${esc(e.currency)}</td>
+                    </tr>
+                  `).join('') || '<tr><td colspan="5">Aucune dépense.</td></tr>'}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ` : ''}
+      `;
+
+      const btnPay = document.getElementById('btn-new-payment');
+      if (btnPay) btnPay.onclick = () => this.openNewPaymentModal(container, payInfo);
+      const btnExp = document.getElementById('btn-new-expense');
+      if (btnExp) btnExp.onclick = () => this.openNewExpenseModal(container);
+    } catch (err) {
+      container.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`;
+    }
+  },
+
+  openNewPaymentModal(container, payInfo) {
+    openModal(`
+      <div class="card-header">
+        <div class="card-title">Effectuer un paiement FECODAS</div>
+        <button class="btn btn-outline btn-sm" onclick="closeModal()">✕</button>
+      </div>
+      <form id="new-pay-form">
+        <div class="grid-2">
+          <div class="form-group">
+            <label class="form-label">Objet du paiement *</label>
+            <select class="form-control" name="payment_type" id="pay-type-sel">
+              <option value="licence">Licence fédérale annuelle (${payInfo.license_fee_usd}$)</option>
+              <option value="cotisation">Cotisation annuelle membre/club (${payInfo.annual_membership_fee_usd}$)</option>
+              <option value="evenement">Frais d'inscription compétition / stage</option>
+              <option value="autre">Autre règlement fédéral</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Montant (USD) *</label>
+            <input class="form-control" type="number" step="0.5" name="amount" id="pay-amount-in" value="${payInfo.license_fee_usd}" required />
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Libellé *</label>
+          <input class="form-control" name="description" value="Licence fédérale annuelle ${new Date().getFullYear()}" required />
+        </div>
+        <div class="grid-2">
+          <div class="form-group">
+            <label class="form-label">Mode de paiement *</label>
+            <select class="form-control" name="method">
+              <option value="mpesa">M-Pesa (RDC)</option>
+              <option value="airtel_money">Airtel Money (RDC)</option>
+              <option value="orange_money">Orange Money (RDC)</option>
+              <option value="carte_bancaire">Carte Bancaire (validation instantanée)</option>
+              <option value="virement_bancaire">Virement Bancaire (avec preuve)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Téléphone Mobile Money / Référence</label>
+            <input class="form-control" name="payer_phone" placeholder="+243..." />
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Référence transaction (ID M-Pesa / bordereau bancaire)</label>
+          <input class="form-control" name="external_reference" placeholder="Ex: MPESA-2026-..." />
+        </div>
+        <div class="form-group">
+          <label class="form-label">Preuve de paiement / Capture (optionnel, compressée auto)</label>
+          <input class="form-control" type="file" id="pay-proof-file" accept="image/*,application/pdf" />
+        </div>
+        <button class="btn btn-primary btn-block" type="submit">Enregistrer &amp; Générer le Reçu PDF</button>
+      </form>
+    `);
+    document.getElementById('pay-type-sel').onchange = (e) => {
+      const amt = document.getElementById('pay-amount-in');
+      if (e.target.value === 'licence') amt.value = payInfo.license_fee_usd;
+      else if (e.target.value === 'cotisation') amt.value = payInfo.annual_membership_fee_usd;
+      else if (e.target.value === 'evenement') amt.value = 20;
+    };
+    document.getElementById('new-pay-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        const pay = await API.request('/api/finance/payments', {
+          method: 'POST',
+          body: JSON.stringify({
+            payment_type: fd.get('payment_type'),
+            description: fd.get('description'),
+            amount: parseFloat(fd.get('amount')),
+            method: fd.get('method'),
+            payer_phone: fd.get('payer_phone') || null,
+            external_reference: fd.get('external_reference') || null
+          })
+        });
+        const proofFile = document.getElementById('pay-proof-file').files[0];
+        if (proofFile) {
+          const { blob } = await compressImageFile(proofFile, 1200, 0.8);
+          const pfd = new FormData();
+          pfd.append('file', blob, proofFile.name);
+          await API.request(`/api/finance/payments/${pay.id}/proof`, { method: 'POST', body: pfd });
+        }
+        closeModal();
+        showToast(`Paiement enregistré (${pay.receipt_number}) !`, 'success');
+        this.renderFinance(container);
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    };
+  },
+
+  async validatePayment(paymentId, decision) {
+    const note = prompt(decision === 'confirm' ? 'Note Trésorier (optionnel) :' : 'Motif du rejet :');
+    if (note === null) return;
+    try {
+      await API.request(`/api/finance/payments/${paymentId}/validate`, {
+        method: 'POST',
+        body: JSON.stringify({ decision, treasurer_note: note || null })
+      });
+      showToast('Décision comptable enregistrée !', 'success');
+      this.renderFinance(document.getElementById('page-content'));
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  },
+
+  openNewExpenseModal(container) {
+    openModal(`
+      <div class="card-header">
+        <div class="card-title">Enregistrer une dépense fédérale</div>
+        <button class="btn btn-outline btn-sm" onclick="closeModal()">✕</button>
+      </div>
+      <form id="new-exp-form">
+        <div class="grid-2">
+          <div class="form-group">
+            <label class="form-label">Catégorie *</label>
+            <select class="form-control" name="category">
+              <option value="competition">Organisation compétition</option>
+              <option value="deplacement">Déplacement délégation</option>
+              <option value="wdsf">Cotisation / Frais WDSF</option>
+              <option value="materiel">Matériel &amp; Sonorisation</option>
+              <option value="administration">Administration &amp; Bureau</option>
+              <option value="communication">Communication</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Montant (USD) *</label>
+            <input class="form-control" type="number" step="0.5" name="amount" required />
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="form-group">
+            <label class="form-label">Date *</label>
+            <input class="form-control" type="date" name="expense_date" value="${new Date().toISOString().slice(0, 10)}" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Bénéficiaire</label>
+            <input class="form-control" name="beneficiary" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Description *</label>
+          <input class="form-control" name="description" required />
+        </div>
+        <button class="btn btn-danger btn-block" type="submit">Enregistrer la dépense</button>
+      </form>
+    `);
+    document.getElementById('new-exp-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        await API.request('/api/finance/expenses', {
+          method: 'POST',
+          body: JSON.stringify({
+            category: fd.get('category'),
+            amount: parseFloat(fd.get('amount')),
+            expense_date: fd.get('expense_date'),
+            beneficiary: fd.get('beneficiary') || null,
+            description: fd.get('description')
+          })
+        });
+        closeModal();
+        showToast('Dépense ajoutée au journal comptable.', 'success');
+        this.renderFinance(container);
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    };
+  },
+
+  // ---------------------------------------------------------------------------
+  // 3. MEMBERS DIRECTORY & RBAC (Roles + Read-Only Management)
+  // ---------------------------------------------------------------------------
+  async renderMembers(container) {
+    const { permissions } = window.AppState.session;
+    container.innerHTML = `<div class="card">Chargement de l'annuaire fédéral...</div>`;
+    try {
+      const [members, catalog] = await Promise.all([
+        API.request('/api/members'),
+        API.request('/api/members/catalog')
+      ]);
+
+      container.innerHTML = `
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Base de Données Membres &amp; Contrôle d'Accès (RBAC)</div>
+              <div class="card-subtitle">3 catégories : Danseurs/Athlètes • Staff Technique &amp; Officiels • Direction/Membres</div>
+            </div>
+          </div>
+
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+            <select class="form-control" id="m-cat" style="max-width:210px;">
+              <option value="">Toutes catégories</option>
+              <option value="danseur">Danseurs / Athlètes</option>
+              <option value="staff_technique">Staff Technique &amp; Officiels</option>
+              <option value="direction">Direction / Membres</option>
+            </select>
+            <input class="form-control" id="m-search" placeholder="Nom, licence FEC-..., email, téléphone..." style="max-width:280px;" />
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr><th>Membre</th><th>Catégorie &amp; Club</th><th>Disciplines / Fonction</th><th>Licence</th><th>Rôle &amp; Droits</th>${permissions.can_admin ? '<th>Gestion RBAC</th>' : ''}</tr>
+              </thead>
+              <tbody id="members-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      `;
+
+      const renderRows = () => {
+        const cat = document.getElementById('m-cat').value;
+        const q = document.getElementById('m-search').value.trim().toLowerCase();
+        const filtered = members.filter((m) => {
+          if (cat && m.profile_category !== cat) return false;
+          if (q && !`${m.full_name} ${m.athlete_nickname || ''} ${m.email || ''} ${m.phone_primary || ''} ${m.license_number || ''} ${m.club_name || ''}`.toLowerCase().includes(q)) return false;
+          return true;
+        });
+
+        document.getElementById('members-tbody').innerHTML = filtered.map((m) => `
+          <tr>
+            <td>
+              <b>${esc(m.full_name)}</b> ${m.athlete_nickname ? `<span class="badge badge-gold">« ${esc(m.athlete_nickname)} »</span>` : ''}<br/>
+              <span style="font-size:0.76rem;color:var(--muted);">${esc(m.email || 'Sans email')} • ${esc(m.phone_primary || '—')}</span>
+            </td>
+            <td>
+              <span class="badge badge-navy">${esc(t('cat_' + m.profile_category))}</span><br/>
+              <span style="font-size:0.76rem;color:var(--muted);">${esc(m.club_name || 'FECODAS Direct')}</span>
+            </td>
+            <td>
+              ${m.disciplines.map((d) => `<span class="badge badge-blue" style="margin:1px;">${esc(d.name)}</span>`).join('') || esc(m.federation_function || m.sub_category || '—')}
+            </td>
+            <td>
+              ${m.license_number ? `<b>${esc(m.license_number)}</b><br/>` : ''}
+              ${statusBadge(m.license_status)}
+            </td>
+            <td>
+              <span class="badge badge-gray">${esc(t('role_' + m.role))}</span><br/>
+              <span class="badge ${m.access_mode === 'read_only' ? 'badge-gold' : 'badge-green'}" style="margin-top:3px;">
+                ${m.access_mode === 'read_only' ? '🔒 Lecture seule' : '✏️ Lecture & Écriture'}
+              </span>
+            </td>
+            ${permissions.can_admin ? `
+              <td>
+                <button class="btn btn-outline btn-sm" onclick='ViewsModules.openRoleModal(${JSON.stringify({
+                  user_id: m.user_id,
+                  name: m.full_name,
+                  role: m.role,
+                  access_mode: m.access_mode,
+                  is_active: m.is_active,
+                  managed_club_id: m.managed_club_id
+                })}, ${JSON.stringify(catalog.clubs)})'>Modifier droits</button>
+              </td>
+            ` : ''}
+          </tr>
+        `).join('') || '<tr><td colspan="6">Aucun membre trouvé.</td></tr>';
+      };
+
+      document.getElementById('m-cat').onchange = renderRows;
+      document.getElementById('m-search').oninput = renderRows;
+      renderRows();
+    } catch (err) {
+      container.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`;
+    }
+  },
+
+  openRoleModal(target, clubs) {
+    const roles = ['danseur', 'entraineur', 'directeur_technique', 'secretaire_general', 'tresorier', 'president', 'vice_president', 'observateur'];
+    openModal(`
+      <div class="card-header">
+        <div class="card-title">Droits d'accès — ${esc(target.name)}</div>
+        <button class="btn btn-outline btn-sm" onclick="closeModal()">✕</button>
+      </div>
+      <form id="rbac-edit-form">
+        <div class="form-group">
+          <label class="form-label">Rôle Fédéral</label>
+          <select class="form-control" name="role">
+            ${roles.map((r) => `<option value="${r}" ${target.role === r ? 'selected' : ''}>${esc(t('role_' + r))}</option>`).join('')}
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Niveau de droits (Écriture vs Lecture seule)</label>
+          <select class="form-control" name="access_mode">
+            <option value="read_write" ${target.access_mode === 'read_write' ? 'selected' : ''}>✏️ Lecture &amp; Écriture (peut modifier / valider)</option>
+            <option value="read_only" ${target.access_mode === 'read_only' ? 'selected' : ''}>🔒 Lecture seule uniquement (consultation sans écriture)</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Club rattaché (si Entraîneur)</label>
+          <select class="form-control" name="managed_club_id">
+            <option value="">Aucun filtre club</option>
+            ${clubs.map((c) => `<option value="${c.id}" ${target.managed_club_id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="form-group">
+          <label><input type="checkbox" name="is_active" ${target.is_active ? 'checked' : ''} /> Compte actif</label>
+        </div>
+        <button class="btn btn-primary btn-block" type="submit">Appliquer les permissions RBAC</button>
+      </form>
+    `);
+    document.getElementById('rbac-edit-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        await API.request(`/api/members/users/${target.user_id}/role`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            role: fd.get('role'),
+            access_mode: fd.get('access_mode'),
+            is_active: fd.get('is_active') === 'on',
+            managed_club_id: fd.get('managed_club_id') ? parseInt(fd.get('managed_club_id'), 10) : null
+          })
+        });
+        closeModal();
+        showToast('Droits mis à jour et consignés dans le journal d\'audit.', 'success');
+        this.renderMembers(document.getElementById('page-content'));
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    };
+  },
+
+  // ---------------------------------------------------------------------------
+  // 4. BULK MESSAGING & EMAIL / WHATSAPP OUTBOX
+  // ---------------------------------------------------------------------------
+  async renderMessaging(container) {
+    const { permissions } = window.AppState.session;
+    container.innerHTML = `<div class="card">Chargement de la messagerie...</div>`;
+    try {
+      const [catalog, outbox, events] = await Promise.all([
+        API.request('/api/members/catalog'),
+        API.request('/api/messaging/outbox?limit=40'),
+        API.request('/api/events')
+      ]);
+
+      container.innerHTML = `
+        ${permissions.can_send_messages ? `
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <div class="card-title">Communication Groupée Ciblée (Email &amp; WhatsApp)</div>
+                <div class="card-subtitle">Diffusez des convocations, rappels de compétition ou annonces officielles</div>
+              </div>
+            </div>
+            <form id="broadcast-form">
+              <div class="grid-3">
+                <div class="form-group">
+                  <label class="form-label">Audience cible *</label>
+                  <select class="form-control" name="target_audience" id="bc-audience">
+                    <option value="all">Tous les membres</option>
+                    <option value="dancers_staff">Tous les danseurs + Staff</option>
+                    <option value="dancers">Danseurs uniquement</option>
+                    <option value="staff">Staff Technique uniquement</option>
+                    <option value="direction">Direction uniquement</option>
+                    <option value="discipline">Par discipline (ex: Breaking)</option>
+                    <option value="club">Par club / groupe</option>
+                    <option value="event">Participants d'un événement</option>
+                  </select>
+                </div>
+                <div class="form-group" id="bc-filter-box" style="display:none;">
+                  <label class="form-label">Filtre précis</label>
+                  <select class="form-control" name="filter_value" id="bc-filter-val"></select>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Canal d'envoi *</label>
+                  <select class="form-control" name="channel">
+                    <option value="both">Email + WhatsApp</option>
+                    <option value="whatsapp">WhatsApp uniquement</option>
+                    <option value="email">Email uniquement</option>
+                  </select>
+                </div>
+              </div>
+              <div id="bc-preview-badge" class="alert" style="padding:8px 12px;font-size:0.82rem;">Calcul des destinataires...</div>
+              <div class="form-group">
+                <label class="form-label">Objet *</label>
+                <input class="form-control" name="subject" required placeholder="Ex: Convocation Présélections Nationales Breaking" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Message *</label>
+                <textarea class="form-control" name="body" required placeholder="Rédigez votre message officiel..."></textarea>
+              </div>
+              <button class="btn btn-primary" type="submit">Envoyer la communication groupée</button>
+            </form>
+            <div id="bc-wa-results" style="margin-top:12px;"></div>
+          </div>
+        ` : ''}
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Boîte d'envoi &amp; Notifications (Email &amp; WhatsApp)</div>
+              <div class="card-subtitle">Historique en direct des emails de validation (DT / Président), confirmations et liens WhatsApp</div>
+            </div>
+            <button class="btn btn-outline btn-sm" onclick="ViewsModules.renderMessaging(document.getElementById('page-content'))">Actualiser</button>
+          </div>
+          ${outbox.map((n) => `
+            <div style="border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:10px;background:#FCFDFE;">
+              <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                <div>
+                  <span class="badge ${n.channel === 'whatsapp' ? 'badge-green' : 'badge-navy'}">${n.channel === 'whatsapp' ? '💬 WhatsApp' : '✉️ Email'}</span>
+                  <b>${esc(n.subject || 'Notification FECODAS')}</b>
+                  <span style="font-size:0.78rem;color:var(--muted);">→ ${esc(n.recipient_name || '')} (${esc(n.recipient_address)})</span>
+                </div>
+                <span style="font-size:0.74rem;color:var(--muted);">${fmtDateTime(n.created_at)} • ${esc(n.status)}</span>
+              </div>
+              <div style="font-size:0.83rem;color:#334155;margin-top:6px;white-space:pre-line;">${esc(n.body)}</div>
+              <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;">
+                ${n.whatsapp_link ? `<a class="btn btn-success btn-sm" href="${esc(n.whatsapp_link)}" target="_blank">Ouvrir dans WhatsApp</a>` : ''}
+                ${n.action_url ? `<a class="btn btn-gold btn-sm" href="${esc(n.action_url)}">Ouvrir le lien d'action sécurisé</a>` : ''}
+              </div>
+            </div>
+          `).join('') || '<p class="card-subtitle">Aucune notification enregistrée.</p>'}
+        </div>
+      `;
+
+      if (permissions.can_send_messages) {
+        const audSel = document.getElementById('bc-audience');
+        const filterBox = document.getElementById('bc-filter-box');
+        const filterSel = document.getElementById('bc-filter-val');
+
+        const refreshPreview = async () => {
+          const aud = audSel.value;
+          const fv = filterBox.style.display === 'none' ? '' : filterSel.value;
+          const prev = await API.request(`/api/messaging/preview?target_audience=${encodeURIComponent(aud)}&filter_value=${encodeURIComponent(fv)}`);
+          document.getElementById('bc-preview-badge').innerHTML =
+            `🎯 Destinataires ciblés : <b>${prev.count} membre(s)</b> ${prev.sample.length ? '— ' + prev.sample.slice(0, 5).map((s) => esc(s.name)).join(', ') : ''}`;
+        };
+
+        audSel.onchange = () => {
+          const v = audSel.value;
+          if (v === 'discipline') {
+            filterBox.style.display = 'block';
+            filterSel.innerHTML = catalog.disciplines.map((d) => `<option value="${d.id}">${esc(d.name)}</option>`).join('');
+          } else if (v === 'club') {
+            filterBox.style.display = 'block';
+            filterSel.innerHTML = catalog.clubs.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+          } else if (v === 'event') {
+            filterBox.style.display = 'block';
+            filterSel.innerHTML = events.map((ev) => `<option value="${ev.id}">${esc(ev.title)}</option>`).join('');
+          } else {
+            filterBox.style.display = 'none';
+            filterSel.innerHTML = '';
+          }
+          refreshPreview();
+        };
+        filterSel.onchange = refreshPreview;
+        refreshPreview();
+
+        document.getElementById('broadcast-form').onsubmit = async (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          try {
+            const res = await API.request('/api/messaging/broadcast', {
+              method: 'POST',
+              body: JSON.stringify({
+                target_audience: fd.get('target_audience'),
+                filter_value: filterBox.style.display === 'none' ? null : fd.get('filter_value'),
+                channel: fd.get('channel'),
+                subject: fd.get('subject'),
+                body: fd.get('body')
+              })
+            });
+            showToast(`Message diffusé à ${res.recipient_count} destinataire(s) !`, 'success');
+            this.renderMessaging(container);
+          } catch (err) {
+            showToast(err.message, 'error');
+          }
+        };
+      }
+    } catch (err) {
+      container.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`;
+    }
+  },
+
+  // ---------------------------------------------------------------------------
+  // 5. ADMIN SETTINGS (Official Emails DT / President / SG, Workflow, Backup) & AUDIT LOGS
+  // ---------------------------------------------------------------------------
+  async renderAdmin(container) {
+    const { permissions } = window.AppState.session;
+    container.innerHTML = `<div class="card">Chargement des paramètres et journaux d'audit...</div>`;
+    try {
+      const [cfg, logs] = await Promise.all([
+        API.request('/api/admin/settings'),
+        API.request('/api/admin/audit-logs?limit=60')
+      ]);
+      const roAttr = permissions.can_admin ? '' : 'disabled';
+
+      container.innerHTML = `
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Paramètres Officiels FECODAS (Emails Validation, Workflow &amp; Tarifs)</div>
+              <div class="card-subtitle">Configurez les emails &amp; WhatsApp du Président et du Directeur Technique pour les réponses et validations</div>
+            </div>
+            ${permissions.can_admin ? `<button class="btn btn-royal btn-sm" id="btn-trigger-backup">💾 Sauvegarde Base de Données</button>` : ''}
+          </div>
+          <form id="admin-settings-form">
+            <div class="form-group">
+              <label class="form-label">Email Officiel de la Fédération (FECODAS) *</label>
+              <input class="form-control" name="federation_email" type="email" value="${esc(cfg.federation_email || 'contact.fecodas@gmail.com')}" ${roAttr} />
+            </div>
+            <div class="grid-2">
+              <div class="form-group">
+                <label class="form-label">Email Officiel du Président (Validation Finale) *</label>
+                <input class="form-control" name="president_email" value="${esc(cfg.president_email)}" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Téléphone / WhatsApp Président</label>
+                <input class="form-control" name="president_phone" value="${esc(cfg.president_phone)}" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Email Officiel du Directeur Technique (Validation Étape 1) *</label>
+                <input class="form-control" name="technical_director_email" value="${esc(cfg.technical_director_email)}" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Téléphone / WhatsApp Directeur Technique</label>
+                <input class="form-control" name="technical_director_phone" value="${esc(cfg.technical_director_phone)}" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Email Secrétaire Général (SG)</label>
+                <input class="form-control" name="sg_email" value="${esc(cfg.sg_email)}" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Téléphone / WhatsApp Secrétaire Général</label>
+                <input class="form-control" name="sg_phone" value="${esc(cfg.sg_phone)}" ${roAttr} />
+              </div>
+            </div>
+
+            <div class="grid-3">
+              <div class="form-group">
+                <label class="form-label">Tarif Licence Annuelle (USD)</label>
+                <input class="form-control" type="number" name="license_fee_usd" value="${cfg.license_fee_usd}" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Cotisation Annuelle (USD)</label>
+                <input class="form-control" type="number" name="annual_membership_fee_usd" value="${cfg.annual_membership_fee_usd}" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Circuit de validation des licences</label>
+                <select class="form-control" name="require_sg_step" ${roAttr}>
+                  <option value="false" ${!cfg.require_sg_step ? 'selected' : ''}>Double validation (DT → Président + copie SG)</option>
+                  <option value="true" ${cfg.require_sg_step ? 'selected' : ''}>Triple validation obligatoire (DT → SG → Président)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="form-group">
+                <label class="form-label">Banque &amp; Compte FECODAS</label>
+                <input class="form-control" name="bank_name" value="${esc(cfg.bank_name)}" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">IBAN / RIB Fédéral</label>
+                <input class="form-control" name="bank_iban" value="${esc(cfg.bank_iban)}" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Lien Officiel Infos WDSF</label>
+                <input class="form-control" name="wdsf_info_url" value="${esc(cfg.wdsf_info_url || 'https://www.worlddancesport.org/')}" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Lien Officiel Calendrier WDSF</label>
+                <input class="form-control" name="wdsf_calendar_url" value="${esc(cfg.wdsf_calendar_url || 'https://www.worlddancesport.org/Calendar/Competition')}" ${roAttr} />
+              </div>
+            </div>
+
+            <div class="form-group" style="background:#F8FAFC;border:1px solid var(--border);border-radius:10px;padding:12px 14px;">
+              <label class="form-label">Google OAuth 2.0 — Client ID (Connexion Google officielle)</label>
+              <input class="form-control" name="google_client_id" value="${esc(cfg.google_client_id || '')}" placeholder="Ex: 1234567890-xxxxx.apps.googleusercontent.com (laisser vide = mode local)" ${roAttr} />
+              <div style="font-size:0.76rem;color:var(--muted);margin-top:5px;">
+                Dans <b>Google Cloud Console → Identifiants → ID client OAuth 2.0 (Application Web)</b>, ajoutez comme origine JavaScript autorisée : <code>${esc(window.location.origin)}</code> (et votre domaine de production).
+              </div>
+            </div>
+
+            ${permissions.can_admin ? `<button class="btn btn-primary" type="submit">Enregistrer les paramètres fédéraux</button>` : ''}
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Journal d'Audit Horodaté (Traçabilité Complète)</div>
+              <div class="card-subtitle">Historique immuable des validations, paiements, accès pièces ID et modifications RBAC</div>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>Horodatage</th><th>Acteur &amp; Rôle</th><th>Action</th><th>Détails</th></tr></thead>
+              <tbody>
+                ${logs.map((l) => `
+                  <tr>
+                    <td style="white-space:nowrap;font-size:0.78rem;">${fmtDateTime(l.created_at)}</td>
+                    <td><b>${esc(l.actor_name)}</b><br/><span class="badge badge-gray">${esc(l.actor_role)}</span></td>
+                    <td><span class="badge badge-navy">${esc(l.action)}</span></td>
+                    <td style="font-size:0.82rem;">${esc(l.details || '—')}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+
+      if (permissions.can_admin) {
+        document.getElementById('admin-settings-form').onsubmit = async (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          try {
+            await API.request('/api/admin/settings', {
+              method: 'PUT',
+              body: JSON.stringify({
+                federation_email: fd.get('federation_email'),
+                president_email: fd.get('president_email'),
+                president_phone: fd.get('president_phone'),
+                technical_director_email: fd.get('technical_director_email'),
+                technical_director_phone: fd.get('technical_director_phone'),
+                sg_email: fd.get('sg_email'),
+                sg_phone: fd.get('sg_phone'),
+                license_fee_usd: parseFloat(fd.get('license_fee_usd')),
+                annual_membership_fee_usd: parseFloat(fd.get('annual_membership_fee_usd')),
+                require_sg_step: fd.get('require_sg_step') === 'true',
+                bank_name: fd.get('bank_name'),
+                bank_iban: fd.get('bank_iban'),
+                wdsf_info_url: fd.get('wdsf_info_url'),
+                wdsf_calendar_url: fd.get('wdsf_calendar_url'),
+                google_client_id: fd.get('google_client_id')
+              })
+            });
+            await window.refreshSession();
+            showToast('Paramètres fédéraux enregistrés !', 'success');
+          } catch (err) {
+            showToast(err.message, 'error');
+          }
+        };
+
+        document.getElementById('btn-trigger-backup').onclick = async () => {
+          try {
+            const res = await API.request('/api/admin/backup', { method: 'POST' });
+            showToast(`Sauvegarde créée : ${res.filename}`, 'success');
+            window.open(API.downloadUrl(res.download_url), '_blank');
+          } catch (err) {
+            showToast(err.message, 'error');
+          }
+        };
+      }
+    } catch (err) {
+      container.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`;
+    }
+  }
+};

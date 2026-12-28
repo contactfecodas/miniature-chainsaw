@@ -1,0 +1,1240 @@
+// Core Views: Authentication (Email / Phone OTP / Google), Dashboard, Profile Registration, Licenses & Direct Validation
+
+window.ViewsCore = {
+  // ---------------------------------------------------------------------------
+  // 1. AUTHENTICATION VIEW (Email/Phone + Password, Phone OTP, Google, Register)
+  // ---------------------------------------------------------------------------
+  renderAuth(root) {
+    root.innerHTML = `
+      <div class="auth-wrapper">
+        <div class="auth-card">
+          <div class="auth-header">
+            <img src="/static/icons/fecodas-logo.svg" alt="FECODAS" />
+            <h1>FECODAS — Portail Fédéral</h1>
+            <p>${esc(t('app_subtitle'))}</p>
+          </div>
+
+          <div class="tabs" id="auth-tabs">
+            <button class="tab-btn active" data-tab="login">Connexion</button>
+            <button class="tab-btn" data-tab="phone_otp">Code Tél / WA</button>
+            <button class="tab-btn" data-tab="register">Inscription</button>
+          </div>
+
+          <div id="auth-panel-login">
+            <form id="login-form">
+              <div class="form-group">
+                <label class="form-label">Email ou Numéro de téléphone</label>
+                <input class="form-control" name="identifier" required placeholder="ex: danseur@fecodas.cd ou +243815551100" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Mot de passe</label>
+                <input class="form-control" type="password" name="password" required placeholder="••••••••" />
+              </div>
+              <button class="btn btn-primary btn-block" type="submit">Se connecter</button>
+            </form>
+
+            <div style="text-align:center;margin:14px 0;color:var(--muted);font-size:0.8rem;">— ou accès direct via Google —</div>
+
+            <div id="google-official-slot" style="display:flex;justify-content:center;margin-bottom:8px;"></div>
+            <button class="btn btn-outline btn-block" id="btn-google-login" type="button" style="border-color:#CBD5E1;background:#FFF;">
+              <svg width="18" height="18" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
+              <span>Continuer avec Google</span>
+            </button>
+            <div id="google-status-hint" style="text-align:center;font-size:0.74rem;color:var(--muted);margin-top:6px;"></div>
+          </div>
+
+          <div id="auth-panel-phone_otp" class="hidden">
+            <div class="alert">Connectez-vous uniquement avec votre numéro de téléphone (envoi du code via WhatsApp / SMS).</div>
+            <div class="form-group">
+              <label class="form-label">Numéro de téléphone (RDC ou international)</label>
+              <input class="form-control" id="otp-phone" placeholder="+243997773300" />
+            </div>
+            <button class="btn btn-royal btn-block" id="btn-send-otp" type="button">Recevoir un code WhatsApp / SMS</button>
+            <div id="otp-step2" class="hidden" style="margin-top:14px;">
+              <div id="otp-demo-hint" class="alert alert-success hidden"></div>
+              <div class="form-group">
+                <label class="form-label">Code à 6 chiffres</label>
+                <input class="form-control" id="otp-code" placeholder="123456" />
+              </div>
+              <button class="btn btn-primary btn-block" id="btn-verify-otp" type="button">Valider le code</button>
+            </div>
+          </div>
+
+          <div id="auth-panel-register" class="hidden">
+            <div class="alert alert-warn">Au moins un <b>email</b> OU un <b>numéro de téléphone</b> est obligatoire.</div>
+            <form id="register-form">
+              <div class="grid-2">
+                <div class="form-group">
+                  <label class="form-label">Prénom(s) *</label>
+                  <input class="form-control" name="first_name" required />
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Nom *</label>
+                  <input class="form-control" name="last_name" required />
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Catégorie principale *</label>
+                <select class="form-control" name="profile_category">
+                  <option value="danseur">Danseur / Athlète</option>
+                  <option value="staff_technique">Staff Technique &amp; Officiel (Entraîneur, Juge, Arbitre, Médecin...)</option>
+                  <option value="direction">Direction / Membre fédéral</option>
+                </select>
+              </div>
+              <div class="grid-2">
+                <div class="form-group">
+                  <label class="form-label">Email (optionnel si Tél)</label>
+                  <input class="form-control" type="email" name="email" placeholder="nom@exemple.com" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Téléphone / WhatsApp (optionnel si Email)</label>
+                  <input class="form-control" name="phone" placeholder="+243..." />
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Mot de passe (min. 6 caractères) *</label>
+                <input class="form-control" type="password" name="password" minlength="6" required />
+              </div>
+              <button class="btn btn-gold btn-block" type="submit">Créer mon compte FECODAS</button>
+            </form>
+            <div style="text-align:center;margin:10px 0;color:var(--muted);font-size:0.78rem;">— ou inscription en 1 clic —</div>
+            <button class="btn btn-outline btn-block" id="btn-google-register" type="button">
+              <span style="font-weight:900;color:#EA4335;">G</span> S'inscrire avec Google
+            </button>
+          </div>
+
+          <details style="margin-top:18px;border-top:1px solid var(--border);padding-top:12px;">
+            <summary style="cursor:pointer;font-size:0.82rem;font-weight:700;color:var(--navy);">
+              Comptes de test rapide (mot de passe : Fecodas2026!)
+            </summary>
+            <div class="demo-grid" id="demo-accounts-grid">
+              <button class="demo-pill" data-id="president@fecodas.cd"><b>Président (Admin)</b>Validation finale &amp; RBAC</button>
+              <button class="demo-pill" data-id="dt@fecodas.cd"><b>Directeur Technique</b>Validation Étape 1</button>
+              <button class="demo-pill" data-id="sg@fecodas.cd"><b>Secrétaire Général</b>Admin, Événements, Comms</button>
+              <button class="demo-pill" data-id="tresorier@fecodas.cd"><b>Trésorier Général</b>Paiements &amp; Comptabilité</button>
+              <button class="demo-pill" data-id="entraineur@fecodas.cd"><b>Entraîneur Club</b>Danseurs Breaking</button>
+              <button class="demo-pill" data-id="observateur@fecodas.cd"><b>Observateur (Lecture seule)</b>Consultation sans écriture</button>
+              <button class="demo-pill" data-id="danseur@fecodas.cd"><b>Danseur (Licencié)</b>Junior Kasongo • WDSF</button>
+              <button class="demo-pill" data-id="+243997773300"><b>Danseur (Tél seul)</b>+243997773300 (sans mail)</button>
+            </div>
+          </details>
+
+          <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:14px;font-size:0.78rem;">
+            <a href="#/public-calendar" style="color:var(--royal);font-weight:700;">Calendrier Public</a>
+            <a href="#/verify/FEC-2026-0006" style="color:var(--royal);font-weight:700;">Vérifier licence (QR)</a>
+            <a href="https://www.worlddancesport.org/" target="_blank" rel="noopener" style="color:var(--navy);font-weight:700;">🌐 Infos WDSF</a>
+            <a href="https://www.worlddancesport.org/Calendar/Competition" target="_blank" rel="noopener" style="color:var(--navy);font-weight:700;">🗓️ Calendrier WDSF</a>
+          </div>
+          <div style="text-align:center;margin-top:10px;font-size:0.76rem;color:var(--muted);">
+            Contact officiel fédération : <a href="mailto:contact.fecodas@gmail.com" style="color:var(--navy);font-weight:700;">contact.fecodas@gmail.com</a>
+          </div>
+        </div>
+      </div>
+    `;
+
+    // Tabs switching
+    root.querySelectorAll('#auth-tabs .tab-btn').forEach((btn) => {
+      btn.onclick = () => {
+        root.querySelectorAll('#auth-tabs .tab-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        const tab = btn.dataset.tab;
+        ['login', 'phone_otp', 'register'].forEach((id) => {
+          document.getElementById(`auth-panel-${id}`).classList.toggle('hidden', id !== tab);
+        });
+      };
+    });
+
+    // Email/Phone Login
+    document.getElementById('login-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        const res = await API.request('/api/auth/login', {
+          method: 'POST',
+          body: JSON.stringify({ identifier: fd.get('identifier'), password: fd.get('password') })
+        });
+        API.setToken(res.access_token);
+        window.AppState.session = res;
+        showToast('Connexion réussie !', 'success');
+        window.navigate('dashboard');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    };
+
+    // Google Sign-In (Live Google Identity Services OAuth 2.0 when Client ID is configured, plus local instant mode)
+    const openGoogleFallbackModal = () => {
+      openModal(`
+        <div class="card-header">
+          <div>
+            <div class="card-title">Connexion via Google</div>
+            <div class="card-subtitle">Accès rapide par compte Google / Gmail</div>
+          </div>
+          <button class="btn btn-outline btn-sm" onclick="closeModal()">✕</button>
+        </div>
+        <div class="alert" style="font-size:0.82rem;">
+          <b>Mode test local actif :</b> connectez-vous immédiatement avec votre adresse Gmail.<br/>
+          Pour activer la vraie fenêtre officielle <b>Google OAuth 2.0</b>, collez votre <b>Google Client ID</b> dans <i>Paramètres &amp; Audit</i> (compte Président) ou dans <code>.env</code> (origine autorisée : <code>${esc(window.location.origin)}</code>).
+        </div>
+        <form id="google-demo-form">
+          <div class="form-group">
+            <label class="form-label">Adresse Google / Gmail *</label>
+            <input class="form-control" name="demo_email" type="email" required value="athlete.kinshasa@gmail.com" placeholder="prenom.nom@gmail.com" />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Nom complet (pour création automatique si nouveau)</label>
+            <input class="form-control" name="demo_name" value="Patrick Kalala" />
+          </div>
+          <button class="btn btn-primary btn-block" type="submit">Se connecter avec ce compte Google</button>
+        </form>
+      `);
+      document.getElementById('google-demo-form').onsubmit = async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        try {
+          const res = await API.request('/api/auth/google', {
+            method: 'POST',
+            body: JSON.stringify({ demo_email: fd.get('demo_email'), demo_name: fd.get('demo_name') })
+          });
+          closeModal();
+          API.setToken(res.access_token);
+          window.AppState.session = res;
+          showToast('Connecté avec Google !', 'success');
+          window.navigate('dashboard');
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      };
+    };
+
+    document.getElementById('btn-google-login').onclick = openGoogleFallbackModal;
+    const btnGoogleReg = document.getElementById('btn-google-register');
+    if (btnGoogleReg) btnGoogleReg.onclick = openGoogleFallbackModal;
+
+    // Load live Google Identity Services SDK automatically if GOOGLE_CLIENT_ID is configured
+    API.request('/api/auth/config').then((cfg) => {
+      const hint = document.getElementById('google-status-hint');
+      if (cfg.google_oauth_configured && cfg.google_client_id) {
+        if (hint) hint.textContent = 'Google OAuth 2.0 officiel actif';
+        const initGis = () => {
+          if (!window.google || !window.google.accounts || !window.google.accounts.id) return;
+          window.google.accounts.id.initialize({
+            client_id: cfg.google_client_id,
+            callback: async (response) => {
+              try {
+                const res = await API.request('/api/auth/google', {
+                  method: 'POST',
+                  body: JSON.stringify({ id_token: response.credential })
+                });
+                API.setToken(res.access_token);
+                window.AppState.session = res;
+                showToast('Connexion Google officielle réussie !', 'success');
+                window.navigate('dashboard');
+              } catch (err) {
+                showToast(err.message, 'error');
+              }
+            }
+          });
+          const slot = document.getElementById('google-official-slot');
+          if (slot) {
+            slot.innerHTML = '';
+            window.google.accounts.id.renderButton(slot, {
+              theme: 'outline',
+              size: 'large',
+              width: 340,
+              text: 'continue_with',
+              locale: window.FECODAS_I18N.lang
+            });
+            document.getElementById('btn-google-login').classList.add('hidden');
+          }
+          if (btnGoogleReg) {
+            btnGoogleReg.onclick = () => window.google.accounts.id.prompt();
+          }
+        };
+        if (window.google && window.google.accounts) {
+          initGis();
+        } else {
+          const s = document.createElement('script');
+          s.src = 'https://accounts.google.com/gsi/client';
+          s.async = true;
+          s.defer = true;
+          s.onload = initGis;
+          document.head.appendChild(s);
+        }
+      } else if (hint) {
+        hint.textContent = 'Mode démo Google actif (configurable en OAuth officiel dans Paramètres)';
+      }
+    }).catch(() => {});
+
+    // Phone OTP
+    document.getElementById('btn-send-otp').onclick = async () => {
+      const phone = document.getElementById('otp-phone').value.trim();
+      if (!phone) return showToast('Entrez un numéro de téléphone.', 'error');
+      try {
+        const res = await API.request('/api/auth/phone-otp/request', {
+          method: 'POST',
+          body: JSON.stringify({ phone })
+        });
+        document.getElementById('otp-step2').classList.remove('hidden');
+        if (res.demo_code) {
+          const hint = document.getElementById('otp-demo-hint');
+          hint.classList.remove('hidden');
+          hint.innerHTML = `Mode test local — Code généré : <b>${esc(res.demo_code)}</b> ${res.whatsapp_link ? `• <a href="${esc(res.whatsapp_link)}" target="_blank">Ouvrir WhatsApp</a>` : ''}`;
+          document.getElementById('otp-code').value = res.demo_code;
+        }
+        showToast(res.message, 'success');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    };
+    document.getElementById('btn-verify-otp').onclick = async () => {
+      const phone = document.getElementById('otp-phone').value.trim();
+      const code = document.getElementById('otp-code').value.trim();
+      try {
+        const res = await API.request('/api/auth/phone-otp/verify', {
+          method: 'POST',
+          body: JSON.stringify({ phone, code })
+        });
+        API.setToken(res.access_token);
+        window.AppState.session = res;
+        showToast('Connexion par téléphone réussie !', 'success');
+        window.navigate('dashboard');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    };
+
+    // Register
+    document.getElementById('register-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const email = fd.get('email').trim() || null;
+      const phone = fd.get('phone').trim() || null;
+      if (!email && !phone) {
+        return showToast('Veuillez indiquer au moins un email OU un numéro de téléphone.', 'error');
+      }
+      try {
+        const res = await API.request('/api/auth/register', {
+          method: 'POST',
+          body: JSON.stringify({
+            first_name: fd.get('first_name'),
+            last_name: fd.get('last_name'),
+            profile_category: fd.get('profile_category'),
+            email,
+            phone,
+            password: fd.get('password'),
+            preferred_language: window.FECODAS_I18N.lang
+          })
+        });
+        API.setToken(res.access_token);
+        window.AppState.session = res;
+        showToast('Compte créé ! Complétez votre dossier membre.', 'success');
+        window.navigate('profile');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    };
+
+    // Quick Demo Login pills
+    root.querySelectorAll('.demo-pill').forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          const res = await API.request('/api/auth/login', {
+            method: 'POST',
+            body: JSON.stringify({ identifier: btn.dataset.id, password: 'Fecodas2026!' })
+          });
+          API.setToken(res.access_token);
+          window.AppState.session = res;
+          showToast(`Connecté en tant que ${res.profile?.first_name || res.user.role}`, 'success');
+          window.navigate('dashboard');
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      };
+    });
+  },
+
+  // ---------------------------------------------------------------------------
+  // 2. DASHBOARD VIEW
+  // ---------------------------------------------------------------------------
+  async renderDashboard(container) {
+    const { user, profile, permissions } = window.AppState.session;
+    container.innerHTML = `<div class="card">Chargement du tableau de bord...</div>`;
+    try {
+      const [stats, events, myApps] = await Promise.all([
+        API.request('/api/admin/dashboard-stats'),
+        API.request('/api/events'),
+        API.request('/api/licenses')
+      ]);
+
+      const myOwnApproved = myApps.find((a) => a.profile_id === profile.id && a.status === 'approved');
+      const isOfficial = user.role !== 'danseur';
+
+      container.innerHTML = `
+        ${!permissions.can_write ? `<div class="alert alert-warn">🔒 <b>${esc(t('read_only_badge'))}</b> : ${esc(t('read_only_notice'))}</div>` : ''}
+
+        <div class="grid-4" style="margin-bottom:18px;">
+          <div class="kpi-card">
+            <div class="kpi-label">Membres Fédéraux</div>
+            <div class="kpi-value">${stats.members.total}</div>
+            <div class="kpi-sub">${stats.members.dancers} danseurs • ${stats.members.staff} staff • ${stats.members.direction} direction</div>
+          </div>
+          <div class="kpi-card green">
+            <div class="kpi-label">Licences Actives</div>
+            <div class="kpi-value">${stats.licenses.active}</div>
+            <div class="kpi-sub">Registre officiel FECODAS</div>
+          </div>
+          <div class="kpi-card gold">
+            <div class="kpi-label">Validations en attente</div>
+            <div class="kpi-value">${stats.licenses.total_pending}</div>
+            <div class="kpi-sub">DT: ${stats.licenses.pending_dt} • SG: ${stats.licenses.pending_sg} • Prés.: ${stats.licenses.pending_president}</div>
+          </div>
+          <div class="kpi-card ${stats.finance ? (stats.finance.balance >= 0 ? 'green' : 'red') : ''}">
+            ${stats.finance ? `
+              <div class="kpi-label">Solde Trésorerie</div>
+              <div class="kpi-value">${stats.finance.balance.toFixed(0)} $</div>
+              <div class="kpi-sub">Recettes ${stats.finance.revenue}$ • Dépenses ${stats.finance.expenses}$</div>
+            ` : `
+              <div class="kpi-label">Événements à venir</div>
+              <div class="kpi-value">${stats.upcoming_events}</div>
+              <div class="kpi-sub">Calendrier National &amp; WDSF</div>
+            `}
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <div class="card-title">Ma Carte de Licence Fédérale</div>
+                <div class="card-subtitle">${esc(t('cat_' + profile.profile_category))} ${profile.club_name ? '• ' + esc(profile.club_name) : ''}</div>
+              </div>
+              ${statusBadge(profile.license_status)}
+            </div>
+
+            <div class="license-visual">
+              <div style="display:flex;align-items:center;gap:14px;">
+                ${profile.photo_url
+                  ? `<img src="${esc(profile.photo_url)}" class="avatar" alt="Photo" />`
+                  : `<div class="avatar">${esc((profile.first_name[0] || '') + (profile.last_name[0] || ''))}</div>`}
+                <div>
+                  <div style="font-size:0.75rem;color:#FDE68A;font-weight:700;">FECODAS • WDSF RD CONGO</div>
+                  <div style="font-size:1.15rem;font-weight:800;">
+                    ${esc(profile.first_name)} ${esc(profile.last_name)}
+                    ${profile.athlete_nickname ? `<span style="font-size:0.86rem;color:#FDE68A;font-weight:700;"> « ${esc(profile.athlete_nickname)} »</span>` : ''}
+                  </div>
+                  <div class="license-num">${esc(profile.license_number || 'LICENCE EN ATTENTE')}</div>
+                  <div style="font-size:0.78rem;color:#CBD5E1;margin-top:2px;">
+                    ${profile.disciplines.map((d) => d.name).join(', ') || 'Complétez vos disciplines'}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">
+              <button class="btn btn-primary btn-sm" onclick="navigate('profile')">Compléter mon profil</button>
+              <button class="btn btn-gold btn-sm" onclick="navigate('licenses')">Demander / Suivre ma licence</button>
+              ${myOwnApproved ? `<a class="btn btn-success btn-sm" href="${API.downloadUrl('/api/licenses/' + myOwnApproved.id + '/pdf')}" target="_blank">Télécharger PDF + QR</a>` : ''}
+              ${profile.license_number ? `<a class="btn btn-outline btn-sm" href="#/verify/${esc(profile.license_number)}">Page vérif. QR</a>` : ''}
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <div class="card-title">Prochains Événements &amp; Compétitions</div>
+                <div class="card-subtitle">Planning National FECODAS &amp; Circuit WDSF</div>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <a class="btn btn-outline btn-sm" href="${esc(window.AppState.session.federation.wdsf_info_url || 'https://www.worlddancesport.org/')}" target="_blank" rel="noopener">🌐 Infos WDSF</a>
+                <a class="btn btn-outline btn-sm" href="${esc(window.AppState.session.federation.wdsf_calendar_url || 'https://www.worlddancesport.org/Calendar/Competition')}" target="_blank" rel="noopener">🗓️ Calendrier WDSF</a>
+                <button class="btn btn-outline btn-sm" onclick="navigate('events')">Voir tout</button>
+              </div>
+            </div>
+            ${events.slice(0, 4).map((ev) => `
+              <div style="padding:10px 0;border-bottom:1px solid #F1F5F9;display:flex;justify-content:space-between;align-items:center;gap:10px;">
+                <div>
+                  <div style="font-weight:700;font-size:0.9rem;color:var(--navy);">
+                    <span class="badge ${ev.source === 'WDSF' ? 'badge-gold' : 'badge-navy'}">${esc(ev.source)}</span>
+                    ${esc(ev.title)}
+                  </div>
+                  <div style="font-size:0.78rem;color:var(--muted);margin-top:2px;">
+                    📅 ${fmtDate(ev.start_date)} • 📍 ${esc(ev.location)} (${esc(ev.country)})
+                  </div>
+                </div>
+                ${ev.my_registration ? statusBadge(ev.my_registration.status) : `<button class="btn btn-royal btn-sm" onclick="navigate('events')">S'inscrire</button>`}
+              </div>
+            `).join('') || '<p class="card-subtitle">Aucun événement planifié.</p>'}
+          </div>
+        </div>
+
+        ${isOfficial ? `
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <div class="card-title">Actions rapides Officielles (${esc(t('role_' + user.role))})</div>
+                <div class="card-subtitle">Accès direct selon vos prérogatives RBAC</div>
+              </div>
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <button class="btn btn-primary" onclick="navigate('licenses')">File de validation licences (${stats.licenses.total_pending})</button>
+              <button class="btn btn-outline" onclick="navigate('members')">Annuaire des membres (${stats.members.total})</button>
+              <button class="btn btn-outline" onclick="navigate('messaging')">Messagerie &amp; Boîte d'envoi Email/WhatsApp</button>
+              ${permissions.can_view_finance ? `<button class="btn btn-gold" onclick="navigate('finance')">Tableau de bord Trésorerie</button>` : ''}
+              ${permissions.can_view_audit ? `<button class="btn btn-outline" onclick="navigate('admin')">Paramètres &amp; Journal d'Audit</button>` : ''}
+            </div>
+          </div>
+        ` : ''}
+      `;
+    } catch (err) {
+      container.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`;
+    }
+  },
+
+  // ---------------------------------------------------------------------------
+  // 3. PROFILE & FULL REGISTRATION FORM (Photo cropper, Encrypted ID, Sports, Institutional)
+  // ---------------------------------------------------------------------------
+  async renderProfile(container) {
+    const { permissions } = window.AppState.session;
+    container.innerHTML = `<div class="card">Chargement du dossier complet...</div>`;
+    try {
+      const [profile, catalog] = await Promise.all([
+        API.request('/api/members/me'),
+        API.request('/api/members/catalog')
+      ]);
+      const selectedDiscs = new Set(profile.discipline_ids || []);
+      const roAttr = permissions.can_write ? '' : 'disabled';
+
+      container.innerHTML = `
+        ${!permissions.can_write ? `<div class="alert alert-warn">🔒 ${esc(t('read_only_notice'))}</div>` : ''}
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Photo d'identité &amp; Pièce d'identité chiffrée</div>
+              <div class="card-subtitle">Compression automatique avant envoi • Pièce d'identité chiffrée au repos (RGPD)</div>
+            </div>
+            ${statusBadge(profile.license_status)}
+          </div>
+
+          <div class="grid-2">
+            <div style="display:flex;align-items:center;gap:14px;padding:12px;border:1px solid var(--border);border-radius:12px;">
+              ${profile.photo_url
+                ? `<img id="profile-photo-preview" src="${esc(profile.photo_url)}" class="avatar" alt="Photo" />`
+                : `<div id="profile-photo-preview" class="avatar">${esc((profile.first_name[0] || '') + (profile.last_name[0] || ''))}</div>`}
+              <div>
+                <div style="font-weight:700;font-size:0.9rem;">Photo d'identité officielle</div>
+                <div style="font-size:0.78rem;color:var(--muted);margin-bottom:8px;">Utilisée sur votre carte de licence PDF</div>
+                <input type="file" id="input-photo-file" accept="image/*" class="hidden" />
+                <button class="btn btn-primary btn-sm" id="btn-pick-photo" type="button" ${roAttr}>Téléverser &amp; Recadrer</button>
+              </div>
+            </div>
+
+            <div style="padding:12px;border:1px solid var(--border);border-radius:12px;">
+              <div style="font-weight:700;font-size:0.9rem;">Scan Passeport OU Carte d'électeur</div>
+              <div style="font-size:0.78rem;color:var(--muted);margin-bottom:8px;">
+                Statut : ${profile.has_id_scan ? '<b style="color:var(--green);">✓ Document chiffré enregistré</b>' : '<b style="color:var(--red);">Non téléversé</b>'}
+              </div>
+              <input type="file" id="input-id-file" accept="image/*,application/pdf" class="hidden" />
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="btn btn-royal btn-sm" id="btn-pick-id" type="button" ${roAttr}>Téléverser scan sécurisé</button>
+                ${profile.has_id_scan ? `<a class="btn btn-outline btn-sm" href="${API.downloadUrl('/api/members/' + profile.id + '/id-document')}" target="_blank">Voir mon scan</a>` : ''}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <form id="profile-full-form">
+          <div class="card">
+            <div class="card-title" style="margin-bottom:14px;">1. Catégorie &amp; Identité</div>
+            <div class="grid-3">
+              <div class="form-group">
+                <label class="form-label">Grande catégorie *</label>
+                <select class="form-control" name="profile_category" id="sel-prof-cat" ${roAttr}>
+                  <option value="danseur" ${profile.profile_category === 'danseur' ? 'selected' : ''}>Danseur / Athlète</option>
+                  <option value="staff_technique" ${profile.profile_category === 'staff_technique' ? 'selected' : ''}>Staff Technique &amp; Officiels</option>
+                  <option value="direction" ${profile.profile_category === 'direction' ? 'selected' : ''}>Direction / Membres</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Sous-catégorie / Fonction</label>
+                <input class="form-control" name="sub_category" list="subcat-list" value="${esc(profile.sub_category || '')}" ${roAttr} />
+                <datalist id="subcat-list">
+                  ${Object.values(catalog.categories).flatMap((c) => c.sub_categories).map((s) => `<option value="${esc(s)}"></option>`).join('')}
+                </datalist>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Sexe *</label>
+                <select class="form-control" name="gender" ${roAttr}>
+                  <option value="">Sélectionner</option>
+                  <option value="M" ${profile.gender === 'M' ? 'selected' : ''}>Masculin (M)</option>
+                  <option value="F" ${profile.gender === 'F' ? 'selected' : ''}>Féminin (F)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="grid-4">
+              <div class="form-group">
+                <label class="form-label">Nom *</label>
+                <input class="form-control" name="last_name" required value="${esc(profile.last_name)}" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Prénom(s) *</label>
+                <input class="form-control" name="first_name" required value="${esc(profile.first_name)}" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Surnom d'athlète (B-Boy / B-Girl / Scène)</label>
+                <input class="form-control" name="athlete_nickname" value="${esc(profile.athlete_nickname || '')}" placeholder="Ex: B-Boy FlashKin" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Nationalité *</label>
+                <input class="form-control" name="nationality" value="${esc(profile.nationality || 'Congolaise (RDC)')}" ${roAttr} />
+              </div>
+            </div>
+
+            <div class="grid-4">
+              <div class="form-group">
+                <label class="form-label">Date de naissance</label>
+                <input class="form-control" type="date" name="birth_date" value="${esc(profile.birth_date || '')}" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Ville de naissance</label>
+                <input class="form-control" name="birth_city" value="${esc(profile.birth_city || '')}" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Type pièce d'identité</label>
+                <select class="form-control" name="id_doc_type" ${roAttr}>
+                  <option value="">Choisir</option>
+                  <option value="passeport" ${profile.id_doc_type === 'passeport' ? 'selected' : ''}>Passeport</option>
+                  <option value="carte_electeur" ${profile.id_doc_type === 'carte_electeur' ? 'selected' : ''}>Carte d'électeur</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Numéro Passeport / Carte</label>
+                <input class="form-control" name="id_doc_number" value="${esc(profile.id_doc_number || '')}" placeholder="Chiffré en BDD" ${roAttr} />
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title" style="margin-bottom:14px;">2. Coordonnées, Réponses (WhatsApp/Email) &amp; Réseaux Sociaux</div>
+            <div class="grid-3">
+              <div class="form-group">
+                <label class="form-label">Email (au moins Email ou Tél requis)</label>
+                <input class="form-control" type="email" name="email" value="${esc(profile.email || '')}" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Téléphone principal</label>
+                <input class="form-control" name="phone_primary" value="${esc(profile.phone_primary || '')}" placeholder="+243..." ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Numéro WhatsApp</label>
+                <input class="form-control" name="whatsapp_number" value="${esc(profile.whatsapp_number || '')}" placeholder="+243..." ${roAttr} />
+              </div>
+            </div>
+
+            <div class="grid-3">
+              <div class="form-group">
+                <label class="form-label">Ville de résidence</label>
+                <input class="form-control" name="residence_city" value="${esc(profile.residence_city || '')}" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Adresse physique</label>
+                <input class="form-control" name="physical_address" value="${esc(profile.physical_address || '')}" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Canal de réponse préféré</label>
+                <select class="form-control" name="notification_channel" ${roAttr}>
+                  <option value="both" ${profile.notification_channel === 'both' ? 'selected' : ''}>Email + WhatsApp</option>
+                  <option value="whatsapp" ${profile.notification_channel === 'whatsapp' ? 'selected' : ''}>WhatsApp uniquement</option>
+                  <option value="email" ${profile.notification_channel === 'email' ? 'selected' : ''}>Email uniquement</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="grid-3">
+              <div class="form-group">
+                <label class="form-label">Facebook (lien ou pseudo)</label>
+                <input class="form-control" name="facebook_handle" value="${esc(profile.facebook_handle || '')}" placeholder="@pseudo ou lien" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">TikTok</label>
+                <input class="form-control" name="tiktok_handle" value="${esc(profile.tiktok_handle || '')}" placeholder="@pseudo" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Instagram</label>
+                <input class="form-control" name="instagram_handle" value="${esc(profile.instagram_handle || '')}" placeholder="@pseudo" ${roAttr} />
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title" style="margin-bottom:14px;">3. Parcours Sportif (Danseurs) &amp; Institutionnel (Staff / Direction)</div>
+            <div class="form-group">
+              <label class="form-label">Discipline(s) pratiquée(s) ou encadrée(s) (multi-choix)</label>
+              <div class="chip-group" id="disc-chips">
+                ${catalog.disciplines.map((d) => `
+                  <button type="button" class="chip-toggle ${selectedDiscs.has(d.id) ? 'selected' : ''}" data-id="${d.id}" ${roAttr}>
+                    ${esc(d.name)}
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+
+            <div class="grid-3">
+              <div class="form-group">
+                <label class="form-label">Groupe / Club d'appartenance</label>
+                <select class="form-control" name="club_id" ${roAttr}>
+                  <option value="">FECODAS — Rattachement Direct</option>
+                  ${catalog.clubs.map((c) => `<option value="${c.id}" ${profile.club_id === c.id ? 'selected' : ''}>${esc(c.name)} (${esc(c.city)})</option>`).join('')}
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Niveau sportif</label>
+                <select class="form-control" name="level" ${roAttr}>
+                  <option value="">Sélectionner</option>
+                  ${catalog.levels.map((l) => `<option value="${esc(l)}" ${profile.level === l ? 'selected' : ''}>${esc(l)}</option>`).join('')}
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Numéro de licence internationale (ID WDSF)</label>
+                <input class="form-control" name="wdsf_license_id" value="${esc(profile.wdsf_license_id || '')}" placeholder="ex: MIN-10098421" ${roAttr} />
+              </div>
+            </div>
+
+            <div class="grid-3">
+              <div class="form-group">
+                <label class="form-label">Classement national</label>
+                <input class="form-control" name="national_ranking" value="${esc(profile.national_ranking || '')}" placeholder="ex: 1er, Top 8..." ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Année du classement</label>
+                <input class="form-control" type="number" name="ranking_year" value="${esc(profile.ranking_year || '')}" placeholder="2026" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Sélection internationale</label>
+                <select class="form-control" name="international_selection" ${roAttr}>
+                  <option value="false" ${!profile.international_selection ? 'selected' : ''}>Non</option>
+                  <option value="true" ${profile.international_selection ? 'selected' : ''}>Oui (Équipe Nationale RDC)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="form-group" style="background:#F8FAFC;border:1px solid var(--border);border-radius:10px;padding:12px 14px;">
+              <label class="form-label" style="margin-bottom:8px;">Demande de licence souhaitée (cochez une ou les deux cases)</label>
+              <div style="display:flex;gap:18px;flex-wrap:wrap;font-size:0.9rem;font-weight:600;">
+                <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                  <input type="checkbox" name="request_national_license" ${profile.request_national_license !== false ? 'checked' : ''} ${roAttr} />
+                  <span>🇨🇩 Licence Nationale (FECODAS)</span>
+                </label>
+                <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                  <input type="checkbox" name="request_international_license" ${profile.request_international_license ? 'checked' : ''} ${roAttr} />
+                  <span>🌍 Licence Internationale (WDSF)</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="grid-3">
+              <div class="form-group">
+                <label class="form-label">Fonction exacte (Staff / Direction)</label>
+                <input class="form-control" name="federation_function" value="${esc(profile.federation_function || '')}" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Région / Ligue de rattachement</label>
+                <input class="form-control" name="attachment_region" value="${esc(profile.attachment_region || '')}" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Qualifications / Diplômes</label>
+                <input class="form-control" name="qualifications" value="${esc(profile.qualifications || '')}" ${roAttr} />
+              </div>
+            </div>
+
+            ${permissions.can_write ? `
+              <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:8px;">
+                <button class="btn btn-primary" type="submit">Enregistrer mon dossier complet</button>
+              </div>
+            ` : ''}
+          </div>
+        </form>
+      `;
+
+      // Multi-select disciplines chips
+      container.querySelectorAll('#disc-chips .chip-toggle').forEach((chip) => {
+        chip.onclick = () => {
+          const id = parseInt(chip.dataset.id, 10);
+          if (selectedDiscs.has(id)) {
+            selectedDiscs.delete(id);
+            chip.classList.remove('selected');
+          } else {
+            selectedDiscs.add(id);
+            chip.classList.add('selected');
+          }
+        };
+      });
+
+      // Photo cropper & upload
+      const photoIn = document.getElementById('input-photo-file');
+      document.getElementById('btn-pick-photo').onclick = () => photoIn.click();
+      photoIn.onchange = () => {
+        const file = photoIn.files[0];
+        if (!file) return;
+        openPhotoCropper(file, async (blob, origKB, compKB) => {
+          const fd = new FormData();
+          fd.append('file', blob, 'photo.jpg');
+          try {
+            const res = await API.request('/api/members/me/photo', { method: 'POST', body: fd });
+            showToast(`Photo enregistrée (compressée : ${origKB} Ko → ${compKB} Ko)`, 'success');
+            await window.refreshSession();
+            this.renderProfile(container);
+          } catch (err) {
+            showToast(err.message, 'error');
+          }
+        });
+      };
+
+      // Encrypted ID Document upload (auto-compressed)
+      const idIn = document.getElementById('input-id-file');
+      document.getElementById('btn-pick-id').onclick = () => idIn.click();
+      idIn.onchange = async () => {
+        const file = idIn.files[0];
+        if (!file) return;
+        const { blob, originalKB, compressedKB } = await compressImageFile(file, 1400, 0.8);
+        const fd = new FormData();
+        fd.append('file', blob, file.name);
+        try {
+          await API.request('/api/members/me/id-document', { method: 'POST', body: fd });
+          showToast(`Pièce d'identité chiffrée et envoyée (${originalKB} Ko → ${compressedKB} Ko)`, 'success');
+          this.renderProfile(container);
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      };
+
+      // Save full profile
+      document.getElementById('profile-full-form').onsubmit = async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const payload = {
+          profile_category: fd.get('profile_category'),
+          sub_category: fd.get('sub_category') || null,
+          gender: fd.get('gender') || null,
+          last_name: fd.get('last_name'),
+          first_name: fd.get('first_name'),
+          athlete_nickname: fd.get('athlete_nickname') || null,
+          nationality: fd.get('nationality'),
+          birth_date: fd.get('birth_date') || null,
+          birth_city: fd.get('birth_city') || null,
+          id_doc_type: fd.get('id_doc_type') || null,
+          id_doc_number: fd.get('id_doc_number') || null,
+          email: fd.get('email') || null,
+          phone_primary: fd.get('phone_primary') || null,
+          whatsapp_number: fd.get('whatsapp_number') || null,
+          residence_city: fd.get('residence_city') || null,
+          physical_address: fd.get('physical_address') || null,
+          notification_channel: fd.get('notification_channel'),
+          facebook_handle: fd.get('facebook_handle') || null,
+          tiktok_handle: fd.get('tiktok_handle') || null,
+          instagram_handle: fd.get('instagram_handle') || null,
+          discipline_ids: Array.from(selectedDiscs),
+          club_id: fd.get('club_id') ? parseInt(fd.get('club_id'), 10) : null,
+          level: fd.get('level') || null,
+          wdsf_license_id: fd.get('wdsf_license_id') || null,
+          national_ranking: fd.get('national_ranking') || null,
+          ranking_year: fd.get('ranking_year') ? parseInt(fd.get('ranking_year'), 10) : null,
+          international_selection: fd.get('international_selection') === 'true',
+          request_national_license: fd.get('request_national_license') === 'on',
+          request_international_license: fd.get('request_international_license') === 'on',
+          federation_function: fd.get('federation_function') || null,
+          attachment_region: fd.get('attachment_region') || null,
+          qualifications: fd.get('qualifications') || null
+        };
+        try {
+          await API.request('/api/members/me', { method: 'PUT', body: JSON.stringify(payload) });
+          await window.refreshSession();
+          showToast('Profil enregistré avec succès !', 'success');
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      };
+    } catch (err) {
+      container.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`;
+    }
+  },
+
+  // ---------------------------------------------------------------------------
+  // 4. LICENSES & CASCADE VALIDATION WORKFLOW
+  // ---------------------------------------------------------------------------
+  async renderLicenses(container) {
+    const { user, profile, permissions, federation } = window.AppState.session;
+    container.innerHTML = `<div class="card">Chargement des dossiers de licence...</div>`;
+    try {
+      const apps = await API.request('/api/licenses');
+      const reqSG = federation.require_sg_step;
+
+      container.innerHTML = `
+        ${!permissions.can_write ? `<div class="alert alert-warn">🔒 ${esc(t('read_only_notice'))}</div>` : ''}
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Circuit de Validation des Licences FECODAS</div>
+              <div class="card-subtitle">
+                Mode actif : <b>${reqSG ? 'Triple validation (Directeur Technique → Secrétaire Général → Président)' : 'Double validation (1. Directeur Technique → 2. Président + suivi SG)'}</b>
+              </div>
+            </div>
+            ${permissions.can_write ? `<button class="btn btn-gold" id="btn-new-license-app">+ Nouvelle demande de licence ${new Date().getFullYear()}</button>` : ''}
+          </div>
+          <div class="stepper">
+            <div class="step-pill done"><b>0. Soumission</b><br/>Dossier + Pièce ID + Photo</div>
+            <div class="step-pill active"><b>1. Directeur Technique</b><br/>Validation niveau &amp; discipline (+ Email/WA)</div>
+            ${reqSG ? `<div class="step-pill"><b>1b. Secrétaire Général</b><br/>Contrôle administratif</div>` : `<div class="step-pill"><b>Suivi SG</b><br/>Copie &amp; conformité</div>`}
+            <div class="step-pill"><b>2. Président (Finale)</b><br/>Lien Email sécurisé → N° FEC + PDF + QR</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">Dossiers de demandes (${apps.length})</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button class="btn btn-outline btn-sm" onclick="ViewsCore.renderLicenses(document.getElementById('page-content'))">Actualiser</button>
+            </div>
+          </div>
+
+          ${apps.map((a) => {
+            const dtDone = !!a.dt_validated_at;
+            const sgDone = !!a.sg_validated_at;
+            const presDone = !!a.president_validated_at;
+            return `
+              <div style="border:1px solid var(--border);border-radius:12px;padding:16px;margin-bottom:12px;background:#FCFDFE;">
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+                  <div>
+                    <div style="font-weight:800;font-size:1rem;color:var(--navy);">
+                      Dossier #${a.id} — ${esc(a.member_name)}
+                      ${a.athlete_nickname ? `<span style="color:var(--royal);font-weight:700;"> « ${esc(a.athlete_nickname)} »</span>` : ''}
+                      ${a.license_number ? `<span class="badge badge-green" style="margin-left:6px;">${esc(a.license_number)}</span>` : ''}
+                    </div>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;">
+                      <span class="badge badge-navy">🏅 ${esc(a.license_scope_label || 'Nationale (FECODAS)')}</span>
+                      <span class="badge badge-blue">📩 Réponse : ${a.response_channel === 'whatsapp' ? 'WhatsApp' : (a.response_channel === 'email' ? 'Email' : 'Email + WhatsApp')}</span>
+                    </div>
+                    <div style="font-size:0.82rem;color:var(--muted);margin-top:3px;">
+                      ${esc(t('cat_' + a.member_category))} • Club : <b>${esc(a.member_club)}</b> • Disciplines : ${esc(a.member_disciplines.join(', ') || '—')} • Niveau : ${esc(a.member_level || '—')}
+                    </div>
+                    <div style="font-size:0.78rem;color:var(--muted);margin-top:2px;">
+                      Contact : ${esc(a.member_email || '—')} / ${esc(a.member_phone || '—')} • Soumis le ${fmtDateTime(a.submitted_at)}
+                    </div>
+                  </div>
+                  <div>${statusBadge(a.status)}</div>
+                </div>
+
+                <div class="stepper" style="margin-top:10px;">
+                  <div class="step-pill ${dtDone ? 'done' : (a.status === 'pending_dt' ? 'active' : '')}">
+                    <b>Étape 1 : Directeur Technique</b><br/>
+                    ${dtDone ? '✓ ' + fmtDateTime(a.dt_validated_at) : 'En attente'}
+                    ${a.dt_comment ? `<div style="margin-top:2px;font-style:italic;">"${esc(a.dt_comment)}"</div>` : ''}
+                  </div>
+                  ${(a.require_sg_step || sgDone) ? `
+                    <div class="step-pill ${sgDone ? 'done' : (a.status === 'pending_sg' ? 'active' : '')}">
+                      <b>Contrôle SG</b><br/>
+                      ${sgDone ? '✓ ' + fmtDateTime(a.sg_validated_at) : 'En attente'}
+                      ${a.sg_comment ? `<div style="margin-top:2px;font-style:italic;">"${esc(a.sg_comment)}"</div>` : ''}
+                    </div>
+                  ` : ''}
+                  <div class="step-pill ${presDone ? 'done' : (a.status === 'pending_president' ? 'active' : (a.status === 'rejected' ? 'rejected' : ''))}">
+                    <b>Étape 2 : Président (Finale)</b><br/>
+                    ${presDone ? '✓ ' + fmtDateTime(a.president_validated_at) : (a.status === 'rejected' ? '✗ Refusé' : 'En attente')}
+                    ${a.president_comment ? `<div style="margin-top:2px;font-style:italic;">"${esc(a.president_comment)}"</div>` : ''}
+                    ${a.rejection_reason ? `<div style="margin-top:2px;color:#991B1B;">Motif : ${esc(a.rejection_reason)}</div>` : ''}
+                  </div>
+                </div>
+
+                ${a.coach_comment ? `<div style="font-size:0.8rem;color:var(--royal);margin-bottom:8px;">💬 Avis Entraîneur : ${esc(a.coach_comment)}</div>` : ''}
+
+                <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+                  ${a.pdf_url ? `<a class="btn btn-success btn-sm" href="${API.downloadUrl(a.pdf_url)}" target="_blank">📄 Télécharger Licence PDF + QR</a>` : ''}
+                  ${a.license_number ? `<a class="btn btn-outline btn-sm" href="#/verify/${esc(a.license_number)}">🔍 Vérifier QR</a>` : ''}
+                  ${a.has_id_scan && ['president','vice_president','secretaire_general','directeur_technique'].includes(user.role)
+                    ? `<a class="btn btn-outline btn-sm" href="${API.downloadUrl('/api/members/' + a.profile_id + '/id-document')}" target="_blank">🪪 Voir pièce ID chiffrée</a>` : ''}
+
+                  ${permissions.can_coach_review && a.status === 'pending_dt' && user.role === 'entraineur'
+                    ? `<button class="btn btn-royal btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'coach-review', 'Avis Entraîneur')">Donner avis Entraîneur</button>` : ''}
+
+                  ${permissions.can_validate_dt && a.status === 'pending_dt'
+                    ? `<button class="btn btn-primary btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'validate-dt', 'Validation Étape 1 — Directeur Technique')">✓ Valider / Refuser (DT)</button>` : ''}
+
+                  ${permissions.can_validate_sg && (a.status === 'pending_sg' || (a.status === 'pending_president' && !a.sg_validated_at))
+                    ? `<button class="btn btn-royal btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'validate-sg', 'Contrôle Administratif — Secrétaire Général')">Contrôler (SG)</button>` : ''}
+
+                  ${permissions.can_validate_president && a.status === 'pending_president'
+                    ? `<button class="btn btn-gold btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'validate-president', 'Validation Finale — Président (Émission Licence)')">★ Validation Finale Président</button>` : ''}
+
+                  ${a.president_direct_link && a.status === 'pending_president'
+                    ? `<a class="btn btn-outline btn-sm" href="${esc(a.president_direct_link)}">🔗 Lien direct email Président</a>` : ''}
+                  ${a.dt_direct_link && a.status === 'pending_dt'
+                    ? `<a class="btn btn-outline btn-sm" href="${esc(a.dt_direct_link)}">🔗 Lien direct email DT</a>` : ''}
+                </div>
+              </div>
+            `;
+          }).join('') || '<p class="card-subtitle">Aucune demande de licence enregistrée.</p>'}
+        </div>
+      `;
+
+      const btnNew = document.getElementById('btn-new-license-app');
+      if (btnNew) {
+        btnNew.onclick = () => {
+          openModal(`
+            <div class="card-header">
+              <div class="card-title">Soumettre une demande de licence</div>
+              <button class="btn btn-outline btn-sm" onclick="closeModal()">✕</button>
+            </div>
+            <div class="alert">Votre demande sera transmise immédiatement au <b>Directeur Technique</b> (Email + WhatsApp), puis au <b>Président</b> pour l'émission officielle de votre carte FECODAS avec QR Code.</div>
+            <form id="submit-lic-form">
+              <div class="form-group">
+                <label class="form-label">Type de licence demandée (cochez au moins une case) *</label>
+                <div style="display:flex;flex-direction:column;gap:8px;background:#F8FAFC;border:1px solid var(--border);border-radius:10px;padding:12px;">
+                  <label style="display:flex;align-items:center;gap:8px;font-weight:700;cursor:pointer;">
+                    <input type="checkbox" name="request_national_license" ${profile.request_national_license !== false ? 'checked' : ''} />
+                    <span>🇨🇩 Demande de Licence Nationale (FECODAS)</span>
+                  </label>
+                  <label style="display:flex;align-items:center;gap:8px;font-weight:700;cursor:pointer;">
+                    <input type="checkbox" name="request_international_license" ${profile.request_international_license ? 'checked' : ''} />
+                    <span>🌍 Demande de Licence Internationale (WDSF)</span>
+                  </label>
+                </div>
+              </div>
+              <div class="grid-2">
+                <div class="form-group">
+                  <label class="form-label">Saison</label>
+                  <input class="form-control" type="number" name="season_year" value="${new Date().getFullYear()}" required />
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Recevoir la réponse via *</label>
+                  <select class="form-control" name="response_channel">
+                    <option value="both" ${(profile.notification_channel || 'both') === 'both' ? 'selected' : ''}>Email + WhatsApp</option>
+                    <option value="whatsapp" ${profile.notification_channel === 'whatsapp' ? 'selected' : ''}>WhatsApp uniquement</option>
+                    <option value="email" ${profile.notification_channel === 'email' ? 'selected' : ''}>Email uniquement</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Note / précision pour le Directeur Technique (optionnel)</label>
+                <textarea class="form-control" name="applicant_note" placeholder="Ex: Renouvellement saison, discipline principale..."></textarea>
+              </div>
+              <button class="btn btn-primary btn-block" type="submit">Envoyer ma demande</button>
+            </form>
+          `);
+          document.getElementById('submit-lic-form').onsubmit = async (e) => {
+            e.preventDefault();
+            const fd = new FormData(e.target);
+            const reqNat = fd.get('request_national_license') === 'on';
+            const reqIntl = fd.get('request_international_license') === 'on';
+            if (!reqNat && !reqIntl) {
+              return showToast('Cochez au moins la licence nationale (FECODAS) ou internationale (WDSF).', 'error');
+            }
+            try {
+              await API.request('/api/licenses/apply', {
+                method: 'POST',
+                body: JSON.stringify({
+                  season_year: parseInt(fd.get('season_year'), 10),
+                  request_national_license: reqNat,
+                  request_international_license: reqIntl,
+                  response_channel: fd.get('response_channel'),
+                  applicant_note: fd.get('applicant_note') || null
+                })
+              });
+              closeModal();
+              showToast('Demande envoyée au Directeur Technique !', 'success');
+              await window.refreshSession();
+              this.renderLicenses(container);
+            } catch (err) {
+              showToast(err.message, 'error');
+            }
+          };
+        };
+      }
+    } catch (err) {
+      container.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`;
+    }
+  },
+
+  openDecisionModal(appId, endpoint, title) {
+    openModal(`
+      <div class="card-header">
+        <div class="card-title">${esc(title)}</div>
+        <button class="btn btn-outline btn-sm" onclick="closeModal()">✕</button>
+      </div>
+      <form id="val-dec-form">
+        <div class="form-group">
+          <label class="form-label">Décision *</label>
+          <select class="form-control" name="decision">
+            <option value="approve">✓ Approuver / Valider</option>
+            <option value="reject">✗ Refuser / Demander correction</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Commentaire / Observation (horodaté dans l'audit)</label>
+          <textarea class="form-control" name="comment" placeholder="Observation technique, conformité ou motif de refus..."></textarea>
+        </div>
+        <button class="btn btn-primary btn-block" type="submit">Confirmer la décision</button>
+      </form>
+    `);
+    document.getElementById('val-dec-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        const res = await API.request(`/api/licenses/${appId}/${endpoint}`, {
+          method: 'POST',
+          body: JSON.stringify({ decision: fd.get('decision'), comment: fd.get('comment') || null })
+        });
+        closeModal();
+        showToast(res.license_number ? `Licence émise : ${res.license_number} !` : 'Décision enregistrée et notifications envoyées.', 'success');
+        this.renderLicenses(document.getElementById('page-content'));
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    };
+  },
+
+  // ---------------------------------------------------------------------------
+  // 5. STANDALONE DIRECT EMAIL VALIDATION PAGE (#/direct-validate/<token>)
+  // ---------------------------------------------------------------------------
+  async renderDirectValidate(root, token) {
+    root.innerHTML = `<div class="auth-wrapper"><div class="auth-card">Vérification du lien sécurisé...</div></div>`;
+    try {
+      const data = await API.request(`/api/licenses/direct-validate/${encodeURIComponent(token)}`);
+      const a = data.application;
+      const stageTitle = data.stage === 'president'
+        ? 'Validation Finale — Président FECODAS'
+        : 'Validation Étape 1 — Directeur Technique';
+
+      root.innerHTML = `
+        <div class="auth-wrapper">
+          <div class="auth-card" style="max-width:580px;">
+            <div class="auth-header">
+              <img src="/static/icons/fecodas-logo.svg" alt="FECODAS" />
+              <h1>${esc(stageTitle)}</h1>
+              <p>Lien sécurisé envoyé à <b>${esc(data.target_email)}</b></p>
+            </div>
+            <div style="background:#F8FAFC;border:1px solid var(--border);border-radius:12px;padding:14px;margin-bottom:16px;">
+              <div><b>Dossier :</b> #${a.id} • Saison ${a.season_year} • ${statusBadge(a.status)}</div>
+              <div style="margin-top:6px;"><b>Type de licence :</b> <span class="badge badge-navy">${esc(a.license_scope_label || 'Nationale (FECODAS)')}</span> • <b>Réponse via :</b> ${esc(a.response_channel)}</div>
+              <div style="margin-top:6px;"><b>Candidat :</b> ${esc(a.member_name)} ${a.athlete_nickname ? '« ' + esc(a.athlete_nickname) + ' »' : ''} (${esc(t('cat_' + a.member_category))})</div>
+              <div><b>Club :</b> ${esc(a.member_club)}</div>
+              <div><b>Disciplines :</b> ${esc(a.member_disciplines.join(', ') || '—')}</div>
+              <div><b>Niveau :</b> ${esc(a.member_level || '—')}</div>
+              ${a.dt_comment ? `<div style="margin-top:6px;color:var(--green);"><b>Avis Directeur Technique :</b> ${esc(a.dt_comment)}</div>` : ''}
+            </div>
+
+            ${(data.stage === 'president' && a.status === 'pending_president') || (data.stage === 'dt' && a.status === 'pending_dt') ? `
+              <form id="direct-val-form">
+                <div class="form-group">
+                  <label class="form-label">Commentaire de validation</label>
+                  <textarea class="form-control" name="comment" placeholder="Optionnel..."></textarea>
+                </div>
+                <div class="grid-2">
+                  <button class="btn btn-success" type="submit" data-dec="approve">✓ Approuver ${data.stage === 'president' ? '&amp; Émettre Licence' : ''}</button>
+                  <button class="btn btn-danger" type="submit" data-dec="reject">✗ Refuser</button>
+                </div>
+              </form>
+            ` : `
+              <div class="alert alert-success">
+                Ce dossier a déjà été traité (Statut : <b>${esc(a.status)}</b> ${a.license_number ? '— Licence N° ' + esc(a.license_number) : ''}).
+              </div>
+            `}
+            <div style="text-align:center;margin-top:16px;">
+              <a href="#/dashboard" class="btn btn-outline btn-sm">Retour au portail FECODAS</a>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const form = document.getElementById('direct-val-form');
+      if (form) {
+        let chosen = 'approve';
+        form.querySelectorAll('button[data-dec]').forEach((b) => {
+          b.onclick = () => { chosen = b.dataset.dec; };
+        });
+        form.onsubmit = async (e) => {
+          e.preventDefault();
+          const fd = new FormData(form);
+          try {
+            const res = await API.request(`/api/licenses/direct-validate/${encodeURIComponent(token)}`, {
+              method: 'POST',
+              body: JSON.stringify({ decision: chosen, comment: fd.get('comment') || null })
+            });
+            showToast(res.license_number ? `Licence officielle émise : ${res.license_number}` : 'Décision enregistrée !', 'success');
+            this.renderDirectValidate(root, token);
+          } catch (err) {
+            showToast(err.message, 'error');
+          }
+        };
+      }
+    } catch (err) {
+      root.innerHTML = `
+        <div class="auth-wrapper">
+          <div class="auth-card">
+            <div class="alert alert-danger">${esc(err.message)}</div>
+            <a href="#/login" class="btn btn-primary btn-block">Aller à la connexion</a>
+          </div>
+        </div>
+      `;
+    }
+  },
+
+  // ---------------------------------------------------------------------------
+  // 6. PUBLIC QR LICENSE VERIFICATION PAGE (#/verify/<license_number>)
+  // ---------------------------------------------------------------------------
+  async renderPublicVerify(root, licenseNumber) {
+    root.innerHTML = `<div class="auth-wrapper"><div class="auth-card">Vérification officielle FECODAS...</div></div>`;
+    try {
+      const info = await API.request(`/api/licenses/verify/${encodeURIComponent(licenseNumber)}`);
+      root.innerHTML = `
+        <div class="auth-wrapper">
+          <div class="auth-card" style="max-width:520px;">
+            <div class="auth-header">
+              <img src="/static/icons/fecodas-logo.svg" alt="FECODAS" />
+              <h1>Vérification Officielle de Licence</h1>
+              <p>Registre National FECODAS • Affilié WDSF</p>
+            </div>
+            ${info.valid ? `
+              <div class="alert alert-success" style="text-align:center;font-weight:800;font-size:1rem;">
+                ✓ LICENCE AUTHENTIQUE &amp; ACTIVE
+              </div>
+              <div style="display:flex;gap:14px;align-items:center;margin-bottom:14px;">
+                ${info.photo_url ? `<img src="${esc(info.photo_url)}" class="avatar" />` : `<div class="avatar">FC</div>`}
+                <div>
+                  <div style="font-size:1.15rem;font-weight:800;color:var(--navy);">
+                    ${esc(info.full_name)} ${info.athlete_nickname ? `<span style="color:var(--royal);font-size:0.9rem;">« ${esc(info.athlete_nickname)} »</span>` : ''}
+                  </div>
+                  <div style="font-weight:800;color:var(--green);">${esc(info.license_number)}</div>
+                  <div style="font-size:0.82rem;color:var(--muted);">${esc(info.club)}</div>
+                </div>
+              </div>
+              <div style="font-size:0.88rem;line-height:1.8;background:#F8FAFC;padding:12px;border-radius:10px;">
+                <div><b>Catégorie :</b> ${esc(t('cat_' + info.category))} ${info.sub_category ? '(' + esc(info.sub_category) + ')' : ''}</div>
+                <div><b>Disciplines :</b> ${esc((info.disciplines || []).join(', ') || '—')}</div>
+                <div><b>Niveau :</b> ${esc(info.level || '—')}</div>
+                <div><b>ID WDSF :</b> ${esc(info.wdsf_license_id || '—')}</div>
+                <div><b>Nationalité :</b> ${esc(info.nationality || '—')}</div>
+                <div><b>Valide jusqu'au :</b> ${fmtDate(info.valid_until)}</div>
+              </div>
+            ` : `
+              <div class="alert alert-danger" style="text-align:center;font-weight:700;">
+                ✗ LICENCE NON VALIDE OU INTROUVABLE (${esc(info.license_number)})
+              </div>
+              <p style="font-size:0.86rem;color:var(--muted);text-align:center;">${esc(info.message || 'Cette licence est expirée ou ne figure pas dans le registre officiel FECODAS.')}</p>
+            `}
+            <div style="margin-top:16px;text-align:center;">
+              <a href="#/dashboard" class="btn btn-primary btn-sm">Ouvrir le portail FECODAS</a>
+              <div style="margin-top:10px;font-size:0.76rem;color:var(--muted);">
+                Contact officiel FECODAS : <a href="mailto:contact.fecodas@gmail.com" style="color:var(--navy);font-weight:700;">contact.fecodas@gmail.com</a>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    } catch (err) {
+      root.innerHTML = `<div class="auth-wrapper"><div class="auth-card"><div class="alert alert-danger">${esc(err.message)}</div></div></div>`;
+    }
+  }
+};

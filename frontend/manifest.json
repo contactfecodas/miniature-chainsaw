@@ -1,0 +1,19 @@
+{
+  "name": "FECODAS — Portail Fédéral de Danses Sportives",
+  "short_name": "FECODAS",
+  "description": "Gestion des licences fédérales, compétitions WDSF, trésorerie et membres de la Fédération Congolaise de Danses Sportives.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0A2463",
+  "theme_color": "#0A2463",
+  "orientation": "portrait-primary",
+  "lang": "fr",
+  "icons": [
+    {
+      "src": "/static/icons/fecodas-logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
