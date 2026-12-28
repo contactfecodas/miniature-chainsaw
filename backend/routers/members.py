@@ -34,19 +34,35 @@ CATEGORY_TAXONOMY = {
         "label": "Staff Technique & Officiels",
         "sub_categories": [
             "Directeur Technique",
+            "Directeur Technique Adjoint",
+            "Coach National",
+            "Coach",
+            "Coach Adjoint",
             "Entraîneur",
             "Juge",
             "Arbitre",
-            "Médecin",
+            "Interprète",
+        ],
+    },
+    "staff_medical": {
+        "label": "Staff Médical",
+        "sub_categories": [
+            "Médecin fédéral",
+            "Médecin du sport",
+            "Kinésithérapeute",
+            "Infirmier / Secouriste",
             "Préparateur physique",
+            "Psychologue du sport",
+            "Nutritionniste",
         ],
     },
     "direction": {
-        "label": "Direction / Membres",
+        "label": "Direction / Bureau Exécutif",
         "sub_categories": [
             "Président",
             "Vice-Président",
             "Secrétaire Général",
+            "Secrétaire Général Adjoint",
             "Trésorier",
             "Responsable de commission",
             "Représentant permanent",
@@ -58,11 +74,17 @@ CATEGORY_TAXONOMY = {
 VALID_ROLES = (
     "danseur",
     "entraineur",
+    "coach_national",
+    "coach_adjoint",
     "directeur_technique",
+    "directeur_technique_adjoint",
     "secretaire_general",
+    "secretaire_general_adjoint",
     "tresorier",
     "president",
     "vice_president",
+    "staff_medical",
+    "interprete",
     "observateur",
 )
 
@@ -318,8 +340,8 @@ def list_members(
     # Strict RBAC isolation
     if user.role == "danseur":
         query = query.filter(MemberProfile.user_id == user.id)
-    elif user.role == "entraineur":
-        # Coach ONLY sees dancers of their club or discipline
+    elif user.role in ("entraineur", "coach_adjoint"):
+        # Club coach ONLY sees dancers of their club or discipline
         query = query.filter(MemberProfile.profile_category == "danseur")
         if user.managed_club_id:
             query = query.filter(MemberProfile.club_id == user.managed_club_id)
@@ -347,7 +369,10 @@ def list_members(
             if ql in f"{p.first_name} {p.last_name} {p.athlete_nickname or ''} {p.email or ''} {p.phone_primary or ''} {p.license_number or ''}".lower()
         ]
 
-    can_see_full_id = user.role in ("president", "vice_president", "secretaire_general", "directeur_technique")
+    can_see_full_id = user.role in (
+        "president", "vice_president", "secretaire_general", "secretaire_general_adjoint",
+        "directeur_technique", "directeur_technique_adjoint",
+    )
     return [serialize_profile(p, include_full_id=can_see_full_id) for p in profiles]
 
 
@@ -363,7 +388,10 @@ def download_encrypted_id_document(
         raise HTTPException(status_code=404, detail="Pièce d'identité non fournie.")
 
     allowed = (profile.user_id == user.id) or (
-        user.role in ("president", "vice_president", "secretaire_general", "directeur_technique")
+        user.role in (
+            "president", "vice_president", "secretaire_general", "secretaire_general_adjoint",
+            "directeur_technique", "directeur_technique_adjoint",
+        )
     )
     if not allowed:
         raise HTTPException(status_code=403, detail="Accès non autorisé à la pièce d'identité.")

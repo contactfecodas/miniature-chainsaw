@@ -113,7 +113,8 @@ def generate_license_pdf(profile, application, verify_url: str) -> str:
     cat_map = {
         "danseur": "Danseur / Athlète",
         "staff_technique": "Staff Technique & Officiel",
-        "direction": "Direction / Membre Fédéral",
+        "staff_medical": "Staff Médical",
+        "direction": "Direction / Bureau Exécutif",
     }
     y -= 8 * mm
     c.setFillColor(ROYAL)
@@ -171,32 +172,40 @@ def generate_license_pdf(profile, application, verify_url: str) -> str:
     c.setFont("Helvetica-Bold", 9.5)
     c.drawCentredString(info_x + 26 * mm, card_top - card_h + 15 * mm, "LICENCE ACTIVE & VALIDE")
 
-    # Validation traceability block
+    # Validation traceability block (3-step cascade)
     trace_y = card_top - card_h - 14 * mm
     c.setFillColor(NAVY)
     c.setFont("Helvetica-Bold", 11)
-    c.drawString(20 * mm, trace_y, "Traçabilité de la double validation fédérale")
+    c.drawString(20 * mm, trace_y, "Traçabilité des validations fédérales en cascade")
     c.setStrokeColor(GOLD)
     c.setLineWidth(1)
     c.line(20 * mm, trace_y - 2.5 * mm, w - 20 * mm, trace_y - 2.5 * mm)
 
-    dt_date = application.dt_validated_at.strftime("%d/%m/%Y à %H:%M UTC") if application.dt_validated_at else "Validé"
-    pres_date = application.president_validated_at.strftime("%d/%m/%Y à %H:%M UTC") if application.president_validated_at else datetime.utcnow().strftime("%d/%m/%Y à %H:%M UTC")
+    coach_date = application.coach_reviewed_at.strftime("%d/%m/%Y %H:%M") if application.coach_reviewed_at else "Validé"
+    dt_date = application.dt_validated_at.strftime("%d/%m/%Y %H:%M") if application.dt_validated_at else "Validé"
+    pres_date = application.president_validated_at.strftime("%d/%m/%Y %H:%M") if application.president_validated_at else datetime.utcnow().strftime("%d/%m/%Y %H:%M")
 
     c.setFillColor(SLATE)
-    c.setFont("Helvetica-Bold", 9.5)
-    c.drawString(22 * mm, trace_y - 12 * mm, "1. Validation Technique (Directeur Technique)")
-    c.setFont("Helvetica", 9)
-    c.drawString(22 * mm, trace_y - 18 * mm, f"Horodatage : {dt_date}")
-    if application.dt_comment:
-        c.drawString(22 * mm, trace_y - 24 * mm, f"Observation : {application.dt_comment[:70]}")
+    c.setFont("Helvetica-Bold", 9)
+    c.drawString(20 * mm, trace_y - 12 * mm, "1. Entraîneur / Coach")
+    c.setFont("Helvetica", 8.5)
+    c.drawString(20 * mm, trace_y - 18 * mm, f"Date : {coach_date}")
+    if application.coach_comment:
+        c.drawString(20 * mm, trace_y - 24 * mm, application.coach_comment[:34])
 
-    c.setFont("Helvetica-Bold", 9.5)
-    c.drawString(112 * mm, trace_y - 12 * mm, "2. Validation Finale (Président FECODAS)")
-    c.setFont("Helvetica", 9)
-    c.drawString(112 * mm, trace_y - 18 * mm, f"Horodatage : {pres_date}")
+    c.setFont("Helvetica-Bold", 9)
+    c.drawString(82 * mm, trace_y - 12 * mm, "2. Directeur Technique")
+    c.setFont("Helvetica", 8.5)
+    c.drawString(82 * mm, trace_y - 18 * mm, f"Date : {dt_date}")
+    if application.dt_comment:
+        c.drawString(82 * mm, trace_y - 24 * mm, application.dt_comment[:34])
+
+    c.setFont("Helvetica-Bold", 9)
+    c.drawString(142 * mm, trace_y - 12 * mm, "3. Président FECODAS")
+    c.setFont("Helvetica", 8.5)
+    c.drawString(142 * mm, trace_y - 18 * mm, f"Date : {pres_date}")
     if application.president_comment:
-        c.drawString(112 * mm, trace_y - 24 * mm, f"Observation : {application.president_comment[:65]}")
+        c.drawString(142 * mm, trace_y - 24 * mm, application.president_comment[:34])
 
     if application.sg_validated_at:
         c.setFont("Helvetica-Oblique", 8.5)

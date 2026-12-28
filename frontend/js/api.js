@@ -179,7 +179,8 @@ function openPhotoCropper(file, onConfirmBlob) {
 function statusBadge(st) {
   const map = {
     approved: ['badge-green', t('status_approved')],
-    pending_dt: ['badge-gold', t('status_pending_dt')],
+    pending_coach: ['badge-gold', t('status_pending_coach')],
+    pending_dt: ['badge-blue', t('status_pending_dt')],
     pending_sg: ['badge-blue', t('status_pending_sg')],
     pending_president: ['badge-navy', t('status_pending_president')],
     rejected: ['badge-red', t('status_rejected')],

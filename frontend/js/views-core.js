@@ -77,8 +77,9 @@ window.ViewsCore = {
                 <label class="form-label">Catégorie principale *</label>
                 <select class="form-control" name="profile_category">
                   <option value="danseur">Danseur / Athlète</option>
-                  <option value="staff_technique">Staff Technique &amp; Officiel (Entraîneur, Juge, Arbitre, Médecin...)</option>
-                  <option value="direction">Direction / Membre fédéral</option>
+                  <option value="staff_technique">Staff Technique (DT, DT Adjoint, Coach, Coach National, Coach Adjoint, Interprète, Juge...)</option>
+                  <option value="staff_medical">Staff Médical (Médecin, Kiné, Infirmier, Préparateur physique...)</option>
+                  <option value="direction">Direction (Président, Vice-Président, SG, SG Adjoint, Trésorier...)</option>
                 </select>
               </div>
               <div class="grid-2">
@@ -377,7 +378,7 @@ window.ViewsCore = {
           <div class="kpi-card">
             <div class="kpi-label">Membres Fédéraux</div>
             <div class="kpi-value">${stats.members.total}</div>
-            <div class="kpi-sub">${stats.members.dancers} danseurs • ${stats.members.staff} staff • ${stats.members.direction} direction</div>
+            <div class="kpi-sub">${stats.members.dancers} danseurs • ${stats.members.staff} tech • ${stats.members.medical || 0} médical • ${stats.members.direction} direction</div>
           </div>
           <div class="kpi-card green">
             <div class="kpi-label">Licences Actives</div>
@@ -387,7 +388,7 @@ window.ViewsCore = {
           <div class="kpi-card gold">
             <div class="kpi-label">Validations en attente</div>
             <div class="kpi-value">${stats.licenses.total_pending}</div>
-            <div class="kpi-sub">DT: ${stats.licenses.pending_dt} • SG: ${stats.licenses.pending_sg} • Prés.: ${stats.licenses.pending_president}</div>
+            <div class="kpi-sub">Coach: ${stats.licenses.pending_coach || 0} • DT: ${stats.licenses.pending_dt} • Prés.: ${stats.licenses.pending_president}</div>
           </div>
           <div class="kpi-card ${stats.finance ? (stats.finance.balance >= 0 ? 'green' : 'red') : ''}">
             ${stats.finance ? `
@@ -552,8 +553,9 @@ window.ViewsCore = {
                 <label class="form-label">Grande catégorie *</label>
                 <select class="form-control" name="profile_category" id="sel-prof-cat" ${roAttr}>
                   <option value="danseur" ${profile.profile_category === 'danseur' ? 'selected' : ''}>Danseur / Athlète</option>
-                  <option value="staff_technique" ${profile.profile_category === 'staff_technique' ? 'selected' : ''}>Staff Technique &amp; Officiels</option>
-                  <option value="direction" ${profile.profile_category === 'direction' ? 'selected' : ''}>Direction / Membres</option>
+                  <option value="staff_technique" ${profile.profile_category === 'staff_technique' ? 'selected' : ''}>Staff Technique &amp; Officiels (DT, Coachs, Interprète, Juges)</option>
+                  <option value="staff_medical" ${profile.profile_category === 'staff_medical' ? 'selected' : ''}>Staff Médical (Médecin, Kiné, Infirmier, Prép. physique)</option>
+                  <option value="direction" ${profile.profile_category === 'direction' ? 'selected' : ''}>Direction / Bureau Exécutif (Président, VP, SG, SG Adjoint...)</option>
                 </select>
               </div>
               <div class="form-group">
@@ -877,18 +879,19 @@ window.ViewsCore = {
         <div class="card">
           <div class="card-header">
             <div>
-              <div class="card-title">Circuit de Validation des Licences FECODAS</div>
+              <div class="card-title">Circuit de Validation des Licences FECODAS (3 Étapes en Cascade)</div>
               <div class="card-subtitle">
-                Mode actif : <b>${reqSG ? 'Triple validation (Directeur Technique → Secrétaire Général → Président)' : 'Double validation (1. Directeur Technique → 2. Président + suivi SG)'}</b>
+                Accusé de réception <b>instantané</b> à l'athlète + alerte Email/WhatsApp à toute la chaîne : <b>1. Entraîneur / Coach → 2. Directeur Technique ${reqSG ? '→ SG ' : ''}→ 3. Président</b>
               </div>
             </div>
             ${permissions.can_write ? `<button class="btn btn-gold" id="btn-new-license-app">+ Nouvelle demande de licence ${new Date().getFullYear()}</button>` : ''}
           </div>
           <div class="stepper">
-            <div class="step-pill done"><b>0. Soumission</b><br/>Dossier + Pièce ID + Photo</div>
-            <div class="step-pill active"><b>1. Directeur Technique</b><br/>Validation niveau &amp; discipline (+ Email/WA)</div>
-            ${reqSG ? `<div class="step-pill"><b>1b. Secrétaire Général</b><br/>Contrôle administratif</div>` : `<div class="step-pill"><b>Suivi SG</b><br/>Copie &amp; conformité</div>`}
-            <div class="step-pill"><b>2. Président (Finale)</b><br/>Lien Email sécurisé → N° FEC + PDF + QR</div>
+            <div class="step-pill done"><b>0. Soumission</b><br/>Accusé instantané athlète + alerte Coach, DT, SG &amp; Président</div>
+            <div class="step-pill active"><b>1. Entraîneur / Coach</b><br/>1ère validation sportive</div>
+            <div class="step-pill"><b>2. Directeur Technique</b><br/>2ème validation technique</div>
+            ${reqSG ? `<div class="step-pill"><b>2b. Secrétaire Général</b><br/>Contrôle administratif</div>` : ''}
+            <div class="step-pill"><b>3. Président (Finale)</b><br/>Émission Licence PDF + QR Code</div>
           </div>
         </div>
 
@@ -901,6 +904,7 @@ window.ViewsCore = {
           </div>
 
           ${apps.map((a) => {
+            const coachDone = !!a.coach_reviewed_at;
             const dtDone = !!a.dt_validated_at;
             const sgDone = !!a.sg_validated_at;
             const presDone = !!a.president_validated_at;
@@ -928,8 +932,13 @@ window.ViewsCore = {
                 </div>
 
                 <div class="stepper" style="margin-top:10px;">
+                  <div class="step-pill ${coachDone ? 'done' : (a.status === 'pending_coach' ? 'active' : '')}">
+                    <b>Étape 1 : Entraîneur / Coach</b><br/>
+                    ${coachDone ? '✓ ' + fmtDateTime(a.coach_reviewed_at) : (a.status === 'pending_coach' ? 'En attente' : '—')}
+                    ${a.coach_comment ? `<div style="margin-top:2px;font-style:italic;">"${esc(a.coach_comment)}"</div>` : ''}
+                  </div>
                   <div class="step-pill ${dtDone ? 'done' : (a.status === 'pending_dt' ? 'active' : '')}">
-                    <b>Étape 1 : Directeur Technique</b><br/>
+                    <b>Étape 2 : Directeur Technique</b><br/>
                     ${dtDone ? '✓ ' + fmtDateTime(a.dt_validated_at) : 'En attente'}
                     ${a.dt_comment ? `<div style="margin-top:2px;font-style:italic;">"${esc(a.dt_comment)}"</div>` : ''}
                   </div>
@@ -941,37 +950,37 @@ window.ViewsCore = {
                     </div>
                   ` : ''}
                   <div class="step-pill ${presDone ? 'done' : (a.status === 'pending_president' ? 'active' : (a.status === 'rejected' ? 'rejected' : ''))}">
-                    <b>Étape 2 : Président (Finale)</b><br/>
+                    <b>Étape 3 : Président (Finale)</b><br/>
                     ${presDone ? '✓ ' + fmtDateTime(a.president_validated_at) : (a.status === 'rejected' ? '✗ Refusé' : 'En attente')}
                     ${a.president_comment ? `<div style="margin-top:2px;font-style:italic;">"${esc(a.president_comment)}"</div>` : ''}
                     ${a.rejection_reason ? `<div style="margin-top:2px;color:#991B1B;">Motif : ${esc(a.rejection_reason)}</div>` : ''}
                   </div>
                 </div>
 
-                ${a.coach_comment ? `<div style="font-size:0.8rem;color:var(--royal);margin-bottom:8px;">💬 Avis Entraîneur : ${esc(a.coach_comment)}</div>` : ''}
-
                 <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
                   ${a.pdf_url ? `<a class="btn btn-success btn-sm" href="${API.downloadUrl(a.pdf_url)}" target="_blank">📄 Télécharger Licence PDF + QR</a>` : ''}
                   ${a.license_number ? `<a class="btn btn-outline btn-sm" href="#/verify/${esc(a.license_number)}">🔍 Vérifier QR</a>` : ''}
-                  ${a.has_id_scan && ['president','vice_president','secretaire_general','directeur_technique'].includes(user.role)
+                  ${a.has_id_scan && ['president','vice_president','secretaire_general','secretaire_general_adjoint','directeur_technique','directeur_technique_adjoint'].includes(user.role)
                     ? `<a class="btn btn-outline btn-sm" href="${API.downloadUrl('/api/members/' + a.profile_id + '/id-document')}" target="_blank">🪪 Voir pièce ID chiffrée</a>` : ''}
 
-                  ${permissions.can_coach_review && a.status === 'pending_dt' && user.role === 'entraineur'
-                    ? `<button class="btn btn-royal btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'coach-review', 'Avis Entraîneur')">Donner avis Entraîneur</button>` : ''}
+                  ${permissions.can_validate_coach && a.status === 'pending_coach'
+                    ? `<button class="btn btn-royal btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'validate-coach', 'Validation Étape 1 — Entraîneur / Coach')">✓ Valider / Refuser (Étape 1 Coach)</button>` : ''}
 
                   ${permissions.can_validate_dt && a.status === 'pending_dt'
-                    ? `<button class="btn btn-primary btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'validate-dt', 'Validation Étape 1 — Directeur Technique')">✓ Valider / Refuser (DT)</button>` : ''}
+                    ? `<button class="btn btn-primary btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'validate-dt', 'Validation Étape 2 — Directeur Technique')">✓ Valider / Refuser (Étape 2 DT)</button>` : ''}
 
                   ${permissions.can_validate_sg && (a.status === 'pending_sg' || (a.status === 'pending_president' && !a.sg_validated_at))
                     ? `<button class="btn btn-royal btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'validate-sg', 'Contrôle Administratif — Secrétaire Général')">Contrôler (SG)</button>` : ''}
 
                   ${permissions.can_validate_president && a.status === 'pending_president'
-                    ? `<button class="btn btn-gold btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'validate-president', 'Validation Finale — Président (Émission Licence)')">★ Validation Finale Président</button>` : ''}
+                    ? `<button class="btn btn-gold btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'validate-president', 'Validation Finale Étape 3 — Président (Émission Licence)')">★ Validation Finale Président</button>` : ''}
 
-                  ${a.president_direct_link && a.status === 'pending_president'
-                    ? `<a class="btn btn-outline btn-sm" href="${esc(a.president_direct_link)}">🔗 Lien direct email Président</a>` : ''}
+                  ${a.coach_direct_link && a.status === 'pending_coach'
+                    ? `<a class="btn btn-outline btn-sm" href="${esc(a.coach_direct_link)}">🔗 Lien direct Coach</a>` : ''}
                   ${a.dt_direct_link && a.status === 'pending_dt'
-                    ? `<a class="btn btn-outline btn-sm" href="${esc(a.dt_direct_link)}">🔗 Lien direct email DT</a>` : ''}
+                    ? `<a class="btn btn-outline btn-sm" href="${esc(a.dt_direct_link)}">🔗 Lien direct DT</a>` : ''}
+                  ${a.president_direct_link && a.status === 'pending_president'
+                    ? `<a class="btn btn-outline btn-sm" href="${esc(a.president_direct_link)}">🔗 Lien direct Président</a>` : ''}
                 </div>
               </div>
             `;
@@ -987,7 +996,7 @@ window.ViewsCore = {
               <div class="card-title">Soumettre une demande de licence</div>
               <button class="btn btn-outline btn-sm" onclick="closeModal()">✕</button>
             </div>
-            <div class="alert">Votre demande sera transmise immédiatement au <b>Directeur Technique</b> (Email + WhatsApp), puis au <b>Président</b> pour l'émission officielle de votre carte FECODAS avec QR Code.</div>
+            <div class="alert">Réponse <b>instantanée</b> dès l'envoi ! Votre dossier passe ensuite en cascade : <b>1. Entraîneur / Coach → 2. Directeur Technique → 3. Président</b> (tous sont avertis immédiatement par Email/WhatsApp).</div>
             <form id="submit-lic-form">
               <div class="form-group">
                 <label class="form-label">Type de licence demandée (cochez au moins une case) *</label>
@@ -1032,7 +1041,7 @@ window.ViewsCore = {
               return showToast('Cochez au moins la licence nationale (FECODAS) ou internationale (WDSF).', 'error');
             }
             try {
-              await API.request('/api/licenses/apply', {
+              const res = await API.request('/api/licenses/apply', {
                 method: 'POST',
                 body: JSON.stringify({
                   season_year: parseInt(fd.get('season_year'), 10),
@@ -1042,10 +1051,25 @@ window.ViewsCore = {
                   applicant_note: fd.get('applicant_note') || null
                 })
               });
-              closeModal();
-              showToast('Demande envoyée au Directeur Technique !', 'success');
               await window.refreshSession();
               this.renderLicenses(container);
+              openModal(`
+                <div class="card-header">
+                  <div class="card-title" style="color:var(--green);">✓ Demande de licence #${res.id} prise en compte !</div>
+                  <button class="btn btn-outline btn-sm" onclick="closeModal()">✕</button>
+                </div>
+                <div class="alert alert-success" style="font-size:0.9rem;">
+                  ${esc(res.instant_ack || 'Votre demande de licence a bien été enregistrée.')}
+                </div>
+                <div style="font-size:0.84rem;background:#F8FAFC;border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:14px;">
+                  <div><b>Portée :</b> ${esc(res.license_scope_label)}</div>
+                  <div><b>Responsables alertés (Email &amp; WhatsApp) :</b> ${esc((res.notified_officials || []).join(', '))}</div>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  ${res.ack_whatsapp_link ? `<a class="btn btn-success btn-sm" href="${esc(res.ack_whatsapp_link)}" target="_blank">💬 Ouvrir l'accusé WhatsApp</a>` : ''}
+                  <button class="btn btn-primary btn-sm" onclick="closeModal()">Fermer</button>
+                </div>
+              `);
             } catch (err) {
               showToast(err.message, 'error');
             }
@@ -1104,8 +1128,8 @@ window.ViewsCore = {
       const data = await API.request(`/api/licenses/direct-validate/${encodeURIComponent(token)}`);
       const a = data.application;
       const stageTitle = data.stage === 'president'
-        ? 'Validation Finale — Président FECODAS'
-        : 'Validation Étape 1 — Directeur Technique';
+        ? 'Validation Finale Étape 3 — Président FECODAS'
+        : (data.stage === 'dt' ? 'Validation Étape 2 — Directeur Technique' : 'Validation Étape 1 — Entraîneur / Coach');
 
       root.innerHTML = `
         <div class="auth-wrapper">
@@ -1125,7 +1149,7 @@ window.ViewsCore = {
               ${a.dt_comment ? `<div style="margin-top:6px;color:var(--green);"><b>Avis Directeur Technique :</b> ${esc(a.dt_comment)}</div>` : ''}
             </div>
 
-            ${(data.stage === 'president' && a.status === 'pending_president') || (data.stage === 'dt' && a.status === 'pending_dt') ? `
+            ${(data.stage === 'president' && a.status === 'pending_president') || (data.stage === 'dt' && a.status === 'pending_dt') || (data.stage === 'coach' && a.status === 'pending_coach') ? `
               <form id="direct-val-form">
                 <div class="form-group">
                   <label class="form-label">Commentaire de validation</label>

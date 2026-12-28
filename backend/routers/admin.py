@@ -30,8 +30,10 @@ router = APIRouter(prefix="/api/admin", tags=["Administration & Audit"])
 def dashboard_stats(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     total_dancers = db.query(MemberProfile).filter(MemberProfile.profile_category == "danseur").count()
     total_staff = db.query(MemberProfile).filter(MemberProfile.profile_category == "staff_technique").count()
+    total_medical = db.query(MemberProfile).filter(MemberProfile.profile_category == "staff_medical").count()
     total_direction = db.query(MemberProfile).filter(MemberProfile.profile_category == "direction").count()
     active_licenses = db.query(MemberProfile).filter(MemberProfile.license_status == "approved").count()
+    pending_coach = db.query(LicenseApplication).filter(LicenseApplication.status == "pending_coach").count()
     pending_dt = db.query(LicenseApplication).filter(LicenseApplication.status == "pending_dt").count()
     pending_sg = db.query(LicenseApplication).filter(LicenseApplication.status == "pending_sg").count()
     pending_pres = db.query(LicenseApplication).filter(LicenseApplication.status == "pending_president").count()
@@ -42,17 +44,19 @@ def dashboard_stats(user: User = Depends(get_current_user), db: Session = Depend
 
     return {
         "members": {
-            "total": total_dancers + total_staff + total_direction,
+            "total": total_dancers + total_staff + total_medical + total_direction,
             "dancers": total_dancers,
             "staff": total_staff,
+            "medical": total_medical,
             "direction": total_direction,
         },
         "licenses": {
             "active": active_licenses,
+            "pending_coach": pending_coach,
             "pending_dt": pending_dt,
             "pending_sg": pending_sg,
             "pending_president": pending_pres,
-            "total_pending": pending_dt + pending_sg + pending_pres,
+            "total_pending": pending_coach + pending_dt + pending_sg + pending_pres,
         },
         "upcoming_events": upcoming_events,
         "finance": {
@@ -78,6 +82,8 @@ def get_federation_settings(
         "technical_director_phone": raw.get("technical_director_phone", ""),
         "sg_email": raw.get("sg_email", ""),
         "sg_phone": raw.get("sg_phone", ""),
+        "coach_email": raw.get("coach_email", "entraineur@fecodas.cd"),
+        "coach_phone": raw.get("coach_phone", "+243810000005"),
         "require_sg_step": raw.get("require_sg_step", "false").lower() == "true",
         "license_fee_usd": float(raw.get("license_fee_usd", "35")),
         "annual_membership_fee_usd": float(raw.get("annual_membership_fee_usd", "50")),

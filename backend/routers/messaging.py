@@ -28,11 +28,13 @@ def _query_target_profiles(db: Session, audience: str, filter_value: Optional[st
     )
 
     if audience == "dancers_staff":
-        query = query.filter(MemberProfile.profile_category.in_(["danseur", "staff_technique"]))
+        query = query.filter(MemberProfile.profile_category.in_(["danseur", "staff_technique", "staff_medical"]))
     elif audience == "dancers":
         query = query.filter(MemberProfile.profile_category == "danseur")
     elif audience == "staff":
         query = query.filter(MemberProfile.profile_category == "staff_technique")
+    elif audience == "medical":
+        query = query.filter(MemberProfile.profile_category == "staff_medical")
     elif audience == "direction":
         query = query.filter(MemberProfile.profile_category == "direction")
     elif audience == "discipline" and filter_value:
@@ -58,7 +60,7 @@ def _query_target_profiles(db: Session, audience: str, filter_value: Optional[st
 def preview_audience(
     target_audience: str = "all",
     filter_value: Optional[str] = None,
-    user: User = Depends(require_roles("secretaire_general", "directeur_technique", "president", "vice_president", "entraineur", "observateur")),
+    user: User = Depends(require_roles("secretaire_general", "secretaire_general_adjoint", "directeur_technique", "directeur_technique_adjoint", "president", "vice_president", "entraineur", "coach_national", "observateur")),
     db: Session = Depends(get_db),
 ):
     profiles = _query_target_profiles(db, target_audience, filter_value)
@@ -81,7 +83,7 @@ def preview_audience(
 def send_broadcast(
     payload: BroadcastCreateRequest,
     request: Request,
-    user: User = Depends(require_roles("secretaire_general", "directeur_technique", "president", "vice_president", "entraineur", write_required=True)),
+    user: User = Depends(require_roles("secretaire_general", "secretaire_general_adjoint", "directeur_technique", "directeur_technique_adjoint", "president", "vice_president", "entraineur", "coach_national", write_required=True)),
     db: Session = Depends(get_db),
 ):
     profiles = _query_target_profiles(db, payload.target_audience, payload.filter_value)
@@ -136,7 +138,7 @@ def send_broadcast(
 
 @router.get("/history")
 def list_broadcasts(
-    user: User = Depends(require_roles("secretaire_general", "directeur_technique", "president", "vice_president", "entraineur", "observateur")),
+    user: User = Depends(require_roles("secretaire_general", "secretaire_general_adjoint", "directeur_technique", "directeur_technique_adjoint", "president", "vice_president", "entraineur", "coach_national", "observateur")),
     db: Session = Depends(get_db),
 ):
     items = db.query(MessageBroadcast).order_by(MessageBroadcast.created_at.desc()).limit(50).all()

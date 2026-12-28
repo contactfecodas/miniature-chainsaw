@@ -726,16 +726,17 @@ window.ViewsModules = {
           <div class="card-header">
             <div>
               <div class="card-title">Base de Données Membres &amp; Contrôle d'Accès (RBAC)</div>
-              <div class="card-subtitle">3 catégories : Danseurs/Athlètes • Staff Technique &amp; Officiels • Direction/Membres</div>
+              <div class="card-subtitle">4 catégories : Danseurs/Athlètes • Staff Technique &amp; Officiels • Staff Médical • Direction/Bureau Exécutif</div>
             </div>
           </div>
 
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
-            <select class="form-control" id="m-cat" style="max-width:210px;">
+            <select class="form-control" id="m-cat" style="max-width:230px;">
               <option value="">Toutes catégories</option>
               <option value="danseur">Danseurs / Athlètes</option>
               <option value="staff_technique">Staff Technique &amp; Officiels</option>
-              <option value="direction">Direction / Membres</option>
+              <option value="staff_medical">Staff Médical</option>
+              <option value="direction">Direction / Bureau Exécutif</option>
             </select>
             <input class="form-control" id="m-search" placeholder="Nom, licence FEC-..., email, téléphone..." style="max-width:280px;" />
           </div>
@@ -808,7 +809,13 @@ window.ViewsModules = {
   },
 
   openRoleModal(target, clubs) {
-    const roles = ['danseur', 'entraineur', 'directeur_technique', 'secretaire_general', 'tresorier', 'president', 'vice_president', 'observateur'];
+    const roles = [
+      'danseur', 'entraineur', 'coach_national', 'coach_adjoint',
+      'directeur_technique', 'directeur_technique_adjoint',
+      'secretaire_general', 'secretaire_general_adjoint',
+      'tresorier', 'president', 'vice_president',
+      'staff_medical', 'interprete', 'observateur'
+    ];
     openModal(`
       <div class="card-header">
         <div class="card-title">Droits d'accès — ${esc(target.name)}</div>
@@ -894,6 +901,7 @@ window.ViewsModules = {
                     <option value="dancers_staff">Tous les danseurs + Staff</option>
                     <option value="dancers">Danseurs uniquement</option>
                     <option value="staff">Staff Technique uniquement</option>
+                    <option value="medical">Staff Médical uniquement</option>
                     <option value="direction">Direction uniquement</option>
                     <option value="discipline">Par discipline (ex: Breaking)</option>
                     <option value="club">Par club / groupe</option>
@@ -1044,7 +1052,7 @@ window.ViewsModules = {
             </div>
             <div class="grid-2">
               <div class="form-group">
-                <label class="form-label">Email Officiel du Président (Validation Finale) *</label>
+                <label class="form-label">Email Officiel du Président (Validation Étape 3) *</label>
                 <input class="form-control" name="president_email" value="${esc(cfg.president_email)}" ${roAttr} />
               </div>
               <div class="form-group">
@@ -1052,12 +1060,20 @@ window.ViewsModules = {
                 <input class="form-control" name="president_phone" value="${esc(cfg.president_phone)}" ${roAttr} />
               </div>
               <div class="form-group">
-                <label class="form-label">Email Officiel du Directeur Technique (Validation Étape 1) *</label>
+                <label class="form-label">Email Officiel du Directeur Technique (Validation Étape 2) *</label>
                 <input class="form-control" name="technical_director_email" value="${esc(cfg.technical_director_email)}" ${roAttr} />
               </div>
               <div class="form-group">
                 <label class="form-label">Téléphone / WhatsApp Directeur Technique</label>
                 <input class="form-control" name="technical_director_phone" value="${esc(cfg.technical_director_phone)}" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Email Coach National / Entraîneur (Validation Étape 1) *</label>
+                <input class="form-control" name="coach_email" value="${esc(cfg.coach_email || 'entraineur@fecodas.cd')}" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Téléphone / WhatsApp Coach National / Entraîneur</label>
+                <input class="form-control" name="coach_phone" value="${esc(cfg.coach_phone || '+243810000005')}" ${roAttr} />
               </div>
               <div class="form-group">
                 <label class="form-label">Email Secrétaire Général (SG)</label>
@@ -1158,6 +1174,8 @@ window.ViewsModules = {
                 technical_director_phone: fd.get('technical_director_phone'),
                 sg_email: fd.get('sg_email'),
                 sg_phone: fd.get('sg_phone'),
+                coach_email: fd.get('coach_email'),
+                coach_phone: fd.get('coach_phone'),
                 license_fee_usd: parseFloat(fd.get('license_fee_usd')),
                 annual_membership_fee_usd: parseFloat(fd.get('annual_membership_fee_usd')),
                 require_sg_step: fd.get('require_sg_step') === 'true',

@@ -43,17 +43,24 @@ def serialize_user_session(user: User, db: Session) -> dict:
     is_write = user.access_mode != "read_only"
     permissions = {
         "can_write": is_write,
-        "can_view_members": user.role in ("entraineur", "directeur_technique", "secretaire_general", "tresorier", "president", "vice_president", "observateur"),
-        "can_validate_dt": is_write and user.role in ("directeur_technique", "president"),
-        "can_validate_sg": is_write and user.role in ("secretaire_general", "president"),
+        "can_view_members": user.role in (
+            "entraineur", "coach_national", "coach_adjoint",
+            "directeur_technique", "directeur_technique_adjoint",
+            "secretaire_general", "secretaire_general_adjoint",
+            "tresorier", "president", "vice_president",
+            "observateur", "staff_medical", "interprete",
+        ),
+        "can_validate_coach": is_write and user.role in ("entraineur", "coach_national", "coach_adjoint", "directeur_technique", "directeur_technique_adjoint", "president"),
+        "can_validate_dt": is_write and user.role in ("directeur_technique", "directeur_technique_adjoint", "president"),
+        "can_validate_sg": is_write and user.role in ("secretaire_general", "secretaire_general_adjoint", "president"),
         "can_validate_president": is_write and user.role in ("president", "vice_president"),
-        "can_coach_review": is_write and user.role in ("entraineur", "directeur_technique", "president"),
-        "can_manage_events": is_write and user.role in ("secretaire_general", "directeur_technique", "president", "vice_president"),
+        "can_coach_review": is_write and user.role in ("entraineur", "coach_national", "coach_adjoint", "directeur_technique", "directeur_technique_adjoint", "president"),
+        "can_manage_events": is_write and user.role in ("secretaire_general", "secretaire_general_adjoint", "directeur_technique", "directeur_technique_adjoint", "president", "vice_president"),
         "can_manage_finance": is_write and user.role in ("tresorier", "president", "vice_president"),
-        "can_view_finance": user.role in ("tresorier", "president", "vice_president", "secretaire_general", "observateur"),
-        "can_send_messages": is_write and user.role in ("secretaire_general", "directeur_technique", "president", "vice_president", "entraineur"),
+        "can_view_finance": user.role in ("tresorier", "president", "vice_president", "secretaire_general", "secretaire_general_adjoint", "observateur"),
+        "can_send_messages": is_write and user.role in ("secretaire_general", "secretaire_general_adjoint", "directeur_technique", "directeur_technique_adjoint", "president", "vice_president", "entraineur", "coach_national"),
         "can_admin": is_write and user.role in ("president", "vice_president"),
-        "can_view_audit": user.role in ("president", "vice_president", "secretaire_general", "observateur"),
+        "can_view_audit": user.role in ("president", "vice_president", "secretaire_general", "secretaire_general_adjoint", "observateur"),
     }
     return {
         "user": {
@@ -128,7 +135,7 @@ def register(payload: RegisterRequest, request: Request, db: Session = Depends(g
     if phone and db.query(User).filter(User.phone == phone).first():
         raise HTTPException(status_code=409, detail="Ce numéro de téléphone est déjà enregistré.")
 
-    valid_categories = ("danseur", "staff_technique", "direction")
+    valid_categories = ("danseur", "staff_technique", "staff_medical", "direction")
     category = payload.profile_category if payload.profile_category in valid_categories else "danseur"
 
     user = User(

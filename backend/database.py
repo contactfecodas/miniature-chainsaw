@@ -46,6 +46,7 @@ def run_lightweight_migrations():
         ("license_applications", "request_national_license", "BOOLEAN NOT NULL DEFAULT 1"),
         ("license_applications", "request_international_license", "BOOLEAN NOT NULL DEFAULT 0"),
         ("license_applications", "response_channel", "VARCHAR(20) NOT NULL DEFAULT 'both'"),
+        ("license_applications", "coach_action_token", "TEXT"),
     ]
     with engine.begin() as conn:
         for table_name, col_name, col_def in migrations:

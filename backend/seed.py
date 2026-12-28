@@ -63,6 +63,8 @@ def seed_database(db: Session) -> None:
         "technical_director_phone": (settings.TECHNICAL_DIRECTOR_PHONE, "Téléphone / WhatsApp du Directeur Technique"),
         "sg_email": (settings.SG_EMAIL, "Email officiel du Secrétaire Général"),
         "sg_phone": (settings.SG_PHONE, "Téléphone / WhatsApp du Secrétaire Général"),
+        "coach_email": ("entraineur@fecodas.cd", "Email officiel du Coach National / Entraîneur (Validation étape 1)"),
+        "coach_phone": ("+243810000005", "Téléphone / WhatsApp du Coach National / Entraîneur"),
         "require_sg_step": ("false", "Si true, ajoute l'étape obligatoire du Secrétaire Général entre le DT et le Président"),
         "license_fee_usd": ("35", "Tarif annuel de la licence fédérale FECODAS (USD)"),
         "annual_membership_fee_usd": ("50", "Cotisation annuelle membre/club FECODAS (USD)"),
@@ -223,7 +225,7 @@ def seed_database(db: Session) -> None:
         "grace.latine@fecodas.cd", "+243825552200", "danseur", "read_write",
         "danseur", "Athlète", "Grâce", "Ilunga", gender="F",
         club_name="Étoile Latine & Standard Gombe", disc_codes=["LATINE", "STANDARD", "SALSA"],
-        level="Élite / National", license_status="pending_dt"
+        level="Élite / National", license_status="pending_coach"
     )
     # Phone-only dancer (zero email — demonstrates phone-only auth!)
     u_d3, p_d3 = make_user(
@@ -266,7 +268,7 @@ def seed_database(db: Session) -> None:
     db.add(LicenseApplication(
         profile_id=p_d2.id,
         season_year=2026,
-        status="pending_dt",
+        status="pending_coach",
         applicant_note="Demande de licence 2026 — Latine & Standard.",
         submitted_at=now - timedelta(days=2),
     ))

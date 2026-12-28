@@ -1,6 +1,6 @@
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
@@ -100,9 +100,34 @@ def serialize_application(app: LicenseApplication, db: Session, include_tokens: 
         "require_sg_step": get_setting(db, "require_sg_step", "false").lower() == "true",
     }
     if include_tokens:
+        data["coach_direct_link"] = f"{settings.APP_BASE_URL}/#/direct-validate/{app.coach_action_token}" if app.coach_action_token else None
         data["dt_direct_link"] = f"{settings.APP_BASE_URL}/#/direct-validate/{app.dt_action_token}" if app.dt_action_token else None
         data["president_direct_link"] = f"{settings.APP_BASE_URL}/#/direct-validate/{app.president_action_token}" if app.president_action_token else None
     return data
+
+
+def _notify_dt_for_step2(db: Session, app: LicenseApplication, profile: MemberProfile):
+    dt_email = get_setting(db, "technical_director_email", settings.TECHNICAL_DIRECTOR_EMAIL)
+    dt_phone = get_setting(db, "technical_director_phone", settings.TECHNICAL_DIRECTOR_PHONE)
+    token = create_validation_token(app.id, "dt", dt_email)
+    app.dt_action_token = token
+    direct_url = f"{settings.APP_BASE_URL}/#/direct-validate/{token}"
+
+    discs = ", ".join(d.name for d in (profile.disciplines or [])) or "Non spécifié"
+    scope = _license_scope_label(app)
+    nick = f" « {profile.athlete_nickname} »" if profile.athlete_nickname else ""
+    subject = f"[FECODAS] Étape 2 (Directeur Technique) — Licence {scope} #{app.id}"
+    body = (
+        f"Monsieur le Directeur Technique,\n\n"
+        f"La demande de licence #{app.id} ({scope}) a été validée à l'étape 1 par l'Entraîneur / Coach et passe maintenant à votre validation (Étape 2) :\n"
+        f"- Athlète / Membre : {profile.first_name} {profile.last_name}{nick}\n"
+        f"- Club : {profile.club.name if profile.club else 'FECODAS Direct'}\n"
+        f"- Discipline(s) : {discs}\n"
+        f"- Avis Entraîneur / Coach : {app.coach_comment or 'Validé'}\n\n"
+        f"Cliquez sur le lien sécurisé pour valider l'étape 2 :\n{direct_url}"
+    )
+    send_email_notification(db, dt_email, subject, body, recipient_name="Directeur Technique FECODAS", action_url=direct_url, related_entity=f"license:{app.id}")
+    send_whatsapp_notification(db, dt_phone, body, recipient_name="Directeur Technique FECODAS", subject=subject, action_url=direct_url, related_entity=f"license:{app.id}")
 
 
 def _notify_president_for_final_validation(db: Session, app: LicenseApplication, profile: MemberProfile):
@@ -117,19 +142,19 @@ def _notify_president_for_final_validation(db: Session, app: LicenseApplication,
     discs = ", ".join(d.name for d in (profile.disciplines or [])) or "—"
     club_name = profile.club.name if profile.club else "FECODAS Direct"
     scope = _license_scope_label(app)
-    nick = f" (Surnom : {profile.athlete_nickname})" if profile.athlete_nickname else ""
-    subject = f"[FECODAS] Validation finale requise — Licence {scope} {app.season_year} ({profile.first_name} {profile.last_name})"
+    nick = f" « {profile.athlete_nickname} »" if profile.athlete_nickname else ""
+    subject = f"[FECODAS] Étape 3 Finale (Président) — Licence {scope} {app.season_year} ({profile.first_name} {profile.last_name})"
     body = (
         f"Monsieur le Président,\n\n"
-        f"La demande de licence #{app.id} ({scope}) a passé la validation technique du Directeur Technique et attend votre validation finale :\n"
+        f"La demande de licence #{app.id} ({scope}) a passé l'Étape 1 (Entraîneur) et l'Étape 2 (Directeur Technique) et attend votre validation finale (Étape 3) :\n"
         f"- Membre : {profile.first_name} {profile.last_name}{nick}\n"
         f"- Type de licence demandé : {scope}\n"
-        f"- Réponse demandée par : {app.response_channel}\n"
-        f"- Catégorie : {profile.profile_category} ({profile.sub_category or '—'})\n"
+        f"- Réponse souhaitée par : {app.response_channel}\n"
         f"- Club : {club_name}\n"
         f"- Discipline(s) : {discs}\n"
-        f"- Avis Directeur Technique : {app.dt_comment or 'Approuvé'}\n\n"
-        f"Cliquez sur le lien sécurisé ci-dessous pour valider la licence et générer automatiquement le numéro FECODAS + PDF + QR Code :\n"
+        f"- 1. Avis Entraîneur : {app.coach_comment or 'Validé'}\n"
+        f"- 2. Avis Directeur Technique : {app.dt_comment or 'Validé'}\n\n"
+        f"Cliquez sur le lien sécurisé pour valider définitivement et émettre la licence PDF + QR Code :\n"
         f"{direct_url}"
     )
     send_email_notification(
@@ -142,8 +167,8 @@ def _notify_president_for_final_validation(db: Session, app: LicenseApplication,
         send_email_notification(
             db,
             sg_email,
-            f"[FECODAS — Copie SG] Dossier #{app.id} transmis au Président",
-            f"Le dossier de {profile.first_name} {profile.last_name} a été validé par le Directeur Technique et transmis au Président pour décision finale.",
+            f"[FECODAS — Copie SG] Dossier #{app.id} transmis au Président (Étape 3)",
+            f"Le dossier de {profile.first_name} {profile.last_name} a passé les validations Entraîneur et Directeur Technique et attend la signature finale du Président.",
             recipient_name="Secrétaire Général FECODAS",
             related_entity=f"license:{app.id}",
         )
@@ -177,22 +202,21 @@ def _finalize_president_approval(db: Session, app: LicenseApplication, actor_id:
         action="LICENSE_APPROVED_PRESIDENT",
         target_type="license_application",
         target_id=str(app.id),
-        details=f"Validation finale Président. Licence générée : {lic_num}. Commentaire : {app.president_comment}",
+        details=f"Étape 3 Finale (Président) validée. Licence générée : {lic_num}. Commentaire : {app.president_comment}",
         ip_address=ip,
     ))
 
-    # Send official response & license via chosen channel (Email and/or WhatsApp)!
     scope = _license_scope_label(app)
     subject = f"[FECODAS] Félicitations ! Votre licence {scope} {lic_num} est validée"
     body = (
         f"Bonjour {profile.first_name} {profile.last_name}"
-        f"{' (' + profile.athlete_nickname + ')' if profile.athlete_nickname else ''},\n\n"
-        f"Votre demande de licence {scope} {app.season_year} a reçu la double validation (Directeur Technique + Président).\n"
+        f"{' « ' + profile.athlete_nickname + ' »' if profile.athlete_nickname else ''},\n\n"
+        f"Votre demande de licence {scope} {app.season_year} a franchi les 3 étapes de validation (1. Entraîneur/Coach → 2. Directeur Technique → 3. Président).\n"
         f"- Numéro officiel de licence : {lic_num}\n"
         f"- Portée : {scope}\n"
         f"- Validité : jusqu'au 31/12/{app.season_year}\n"
         f"- Vérification QR Code : {verify_url}\n\n"
-        f"Connectez-vous sur le portail FECODAS pour télécharger votre carte de licence PDF avec QR Code."
+        f"Connectez-vous sur le portail FECODAS pour télécharger votre carte de licence PDF officielle avec QR Code."
     )
     notify_member(
         db,
@@ -233,68 +257,108 @@ def submit_license_application(
         .filter(
             LicenseApplication.profile_id == profile.id,
             LicenseApplication.season_year == season,
-            LicenseApplication.status.in_(["pending_dt", "pending_sg", "pending_president", "approved"]),
+            LicenseApplication.status.in_(["pending_coach", "pending_dt", "pending_sg", "pending_president", "approved"]),
         )
         .first()
     )
     if existing:
         raise HTTPException(status_code=409, detail=f"Une demande ou licence existe déjà pour la saison {season} (statut : {existing.status}).")
 
+    # Step 1 starts at Coach / Entraîneur!
     app = LicenseApplication(
         profile_id=profile.id,
         season_year=season,
         request_national_license=payload.request_national_license,
         request_international_license=payload.request_international_license,
         response_channel=payload.response_channel,
-        status="pending_dt",
+        status="pending_coach",
         applicant_note=payload.applicant_note,
     )
     profile.request_national_license = payload.request_national_license
     profile.request_international_license = payload.request_international_license
     profile.notification_channel = payload.response_channel
+    profile.license_status = "pending_coach"
     db.add(app)
     db.flush()
 
-    dt_email = get_setting(db, "technical_director_email", settings.TECHNICAL_DIRECTOR_EMAIL)
-    dt_phone = get_setting(db, "technical_director_phone", settings.TECHNICAL_DIRECTOR_PHONE)
-    dt_token = create_validation_token(app.id, "dt", dt_email)
-    app.dt_action_token = dt_token
-    dt_direct_url = f"{settings.APP_BASE_URL}/#/direct-validate/{dt_token}"
-
-    profile.license_status = "pending_dt"
-
-    # Notify Directeur Technique by Email & WhatsApp
     discs = ", ".join(d.name for d in (profile.disciplines or [])) or "Non spécifié"
     scope = _license_scope_label(app)
-    nick = f" — Surnom : {profile.athlete_nickname}" if profile.athlete_nickname else ""
-    subject = f"[FECODAS] Nouvelle demande de licence {scope} #{app.id} — Validation Technique requise"
-    body = (
-        f"Monsieur le Directeur Technique,\n\n"
-        f"Une nouvelle demande de licence {season} ({scope}) a été soumise :\n"
-        f"- Candidat : {profile.first_name} {profile.last_name}{nick} ({profile.profile_category})\n"
-        f"- Licence demandée : {scope}\n"
-        f"- Réponse souhaitée via : {app.response_channel}\n"
-        f"- Club : {profile.club.name if profile.club else 'FECODAS Direct'}\n"
-        f"- Discipline(s) : {discs}\n"
-        f"- Niveau déclaré : {profile.level or '—'}\n\n"
-        f"Validez l'étape 1 directement via ce lien sécurisé : {dt_direct_url}"
-    )
-    send_email_notification(
-        db, dt_email, subject, body, recipient_name="Directeur Technique FECODAS", action_url=dt_direct_url, related_entity=f"license:{app.id}"
-    )
-    send_whatsapp_notification(
-        db, dt_phone, body, recipient_name="Directeur Technique FECODAS", subject=subject, action_url=dt_direct_url, related_entity=f"license:{app.id}"
-    )
+    nick = f" « {profile.athlete_nickname} »" if profile.athlete_nickname else ""
+    club_name = profile.club.name if profile.club else "FECODAS Direct"
 
-    # Confirm receipt to applicant via chosen channel
-    notify_member(
+    # 1. Instant acknowledgment to the athlete (Email and/or WhatsApp)
+    ack_msg = (
+        f"Bonjour {profile.first_name}{nick}, votre demande de licence {scope} {season} (Dossier #{app.id}) "
+        f"a bien été prise en compte instantanément ! Elle suit maintenant le circuit en 3 étapes : "
+        f"1) Entraîneur / Coach → 2) Directeur Technique → 3) Président. Vous serez averti(e) à chaque étape."
+    )
+    ack_logs = notify_member(
         db,
         profile,
-        f"[FECODAS] Demande de licence {scope} #{app.id} reçue",
-        f"Bonjour {profile.first_name}, votre demande de licence {scope} {season} a bien été soumise. Elle est en attente de la 1ère validation (Directeur Technique), puis de la validation finale (Président).",
+        f"[FECODAS] Demande de licence #{app.id} prise en compte ({scope})",
+        ack_msg,
         channel_override=app.response_channel,
         related_entity=f"license:{app.id}",
     )
+
+    # 2. Immediate alert to ALL chain officials (Entraîneur/Coach, Directeur Technique, SG, Président) via Email + WhatsApp!
+    coach_email = get_setting(db, "coach_email", "entraineur@fecodas.cd")
+    coach_phone = get_setting(db, "coach_phone", "+243810000005")
+    coach_token = create_validation_token(app.id, "coach", coach_email)
+    app.coach_action_token = coach_token
+    coach_direct_url = f"{settings.APP_BASE_URL}/#/direct-validate/{coach_token}"
+
+    notified_officials: List[str] = []
+
+    coach_subject = f"[FECODAS] Nouvelle demande de licence #{app.id} — Étape 1 (Entraîneur / Coach)"
+    coach_body = (
+        f"Un athlète vient de soumettre une demande de licence {season} ({scope}) :\n"
+        f"- Athlète : {profile.first_name} {profile.last_name}{nick} ({profile.profile_category})\n"
+        f"- Club : {club_name}\n"
+        f"- Discipline(s) : {discs}\n"
+        f"- Niveau : {profile.level or '—'}\n\n"
+        f"Étape 1 requise — Validez en tant qu'Entraîneur / Coach via ce lien sécurisé :\n{coach_direct_url}"
+    )
+    send_email_notification(db, coach_email, coach_subject, coach_body, recipient_name="Entraîneur / Coach FECODAS", action_url=coach_direct_url, related_entity=f"license:{app.id}")
+    send_whatsapp_notification(db, coach_phone, coach_body, recipient_name="Entraîneur / Coach FECODAS", subject=coach_subject, action_url=coach_direct_url, related_entity=f"license:{app.id}")
+    notified_officials.append("Entraîneur / Coach (Étape 1)")
+
+    # Also notify club-specific coach if different from default coach_email
+    if profile.club_id:
+        club_coaches = db.query(User).filter(
+            User.role.in_(["entraineur", "coach_national", "coach_adjoint"]),
+            User.managed_club_id == profile.club_id,
+            User.is_active == True,
+        ).all()
+        for cc in club_coaches:
+            if cc.email and cc.email != coach_email:
+                send_email_notification(db, cc.email, coach_subject, coach_body, recipient_name=_actor_label(cc), action_url=coach_direct_url, related_entity=f"license:{app.id}")
+            if cc.phone and cc.phone != coach_phone:
+                send_whatsapp_notification(db, cc.phone, coach_body, recipient_name=_actor_label(cc), subject=coach_subject, action_url=coach_direct_url, related_entity=f"license:{app.id}")
+
+    # Alert Directeur Technique, Secrétaire Général, and Président immediately!
+    dt_email = get_setting(db, "technical_director_email", settings.TECHNICAL_DIRECTOR_EMAIL)
+    dt_phone = get_setting(db, "technical_director_phone", settings.TECHNICAL_DIRECTOR_PHONE)
+    sg_email = get_setting(db, "sg_email", settings.SG_EMAIL)
+    sg_phone = get_setting(db, "sg_phone", settings.SG_PHONE)
+    pres_email = get_setting(db, "president_email", settings.PRESIDENT_EMAIL)
+    pres_phone = get_setting(db, "president_phone", settings.PRESIDENT_PHONE)
+
+    alert_subject = f"[FECODAS] Alerte nouvelle demande de licence #{app.id} — {profile.first_name} {profile.last_name}"
+    alert_body = (
+        f"Information Fédérale : un athlète vient de demander une licence {scope} {season} (Dossier #{app.id}).\n"
+        f"- Athlète : {profile.first_name} {profile.last_name}{nick}\n"
+        f"- Club : {club_name} • Discipline(s) : {discs}\n"
+        f"- Statut actuel : Étape 1 en attente de validation par l'Entraîneur / Coach, puis Directeur Technique, puis Président."
+    )
+    for role_label, mail, phone in [
+        ("Directeur Technique", dt_email, dt_phone),
+        ("Secrétaire Général", sg_email, sg_phone),
+        ("Président", pres_email, pres_phone),
+    ]:
+        send_email_notification(db, mail, alert_subject, alert_body, recipient_name=f"{role_label} FECODAS", related_entity=f"license:{app.id}")
+        send_whatsapp_notification(db, phone, alert_body, recipient_name=f"{role_label} FECODAS", subject=alert_subject, related_entity=f"license:{app.id}")
+        notified_officials.append(role_label)
 
     db.add(AuditLog(
         actor_user_id=user.id,
@@ -303,12 +367,17 @@ def submit_license_application(
         action="LICENSE_SUBMITTED",
         target_type="license_application",
         target_id=str(app.id),
-        details=f"Soumission demande de licence saison {season}. Notification envoyée au Directeur Technique ({dt_email}).",
+        details=f"Demande {scope} {season} soumise. Accusé instantané envoyé à l'athlète + alerte envoyée à Entraîneur, DT, SG et Président.",
         ip_address=request.client.host if request.client else None,
     ))
     db.commit()
     db.refresh(app)
-    return serialize_application(app, db, include_tokens=False)
+
+    result = serialize_application(app, db, include_tokens=False)
+    result["instant_ack"] = ack_msg
+    result["notified_officials"] = notified_officials
+    result["ack_whatsapp_link"] = next((lg.whatsapp_link for lg in ack_logs if lg.whatsapp_link), None)
+    return result
 
 
 @router.get("")
@@ -325,7 +394,7 @@ def list_license_applications(
 
     if user.role == "danseur":
         query = query.join(MemberProfile).filter(MemberProfile.user_id == user.id)
-    elif user.role == "entraineur":
+    elif user.role in ("entraineur", "coach_adjoint"):
         query = query.join(MemberProfile).filter(MemberProfile.profile_category == "danseur")
         if user.managed_club_id:
             query = query.filter(MemberProfile.club_id == user.managed_club_id)
@@ -336,38 +405,94 @@ def list_license_applications(
         query = query.filter(LicenseApplication.status == status_filter)
 
     apps = query.order_by(LicenseApplication.submitted_at.desc()).all()
-    show_tokens = user.role in ("president", "vice_president", "directeur_technique", "secretaire_general")
+    show_tokens = user.role in (
+        "president", "vice_president",
+        "directeur_technique", "directeur_technique_adjoint",
+        "secretaire_general", "secretaire_general_adjoint",
+        "entraineur", "coach_national", "coach_adjoint",
+    )
     return [serialize_application(a, db, include_tokens=show_tokens) for a in apps]
 
 
+def _execute_coach_step(db: Session, app: LicenseApplication, decision: str, comment: Optional[str], actor_id: Optional[int], actor_name: str, actor_role: str, ip: Optional[str] = None):
+    now = datetime.now(timezone.utc)
+    profile = app.profile
+    if decision == "reject":
+        app.status = "rejected"
+        app.rejected_by = actor_id
+        app.rejected_at = now
+        app.rejection_reason = comment or "Refusé à l'étape 1 par l'Entraîneur / Coach."
+        app.coach_action_token = None
+        profile.license_status = "rejected"
+        notify_member(
+            db, profile,
+            f"[FECODAS] Demande de licence #{app.id} — Action requise (Étape 1)",
+            f"Bonjour {profile.first_name}, votre demande de licence n'a pas été validée par l'Entraîneur / Coach. Motif : {app.rejection_reason}",
+            channel_override=app.response_channel,
+            related_entity=f"license:{app.id}",
+        )
+        db.add(AuditLog(
+            actor_user_id=actor_id, actor_name=actor_name, actor_role=actor_role,
+            action="LICENSE_REJECTED_COACH", target_type="license_application", target_id=str(app.id),
+            details=app.rejection_reason, ip_address=ip,
+        ))
+        return
+
+    app.coach_reviewed_by = actor_id
+    app.coach_reviewed_at = now
+    app.coach_comment = comment or "Étape 1 validée par l'Entraîneur / Coach."
+    app.coach_action_token = None
+    app.status = "pending_dt"
+    profile.license_status = "pending_dt"
+
+    _notify_dt_for_step2(db, app, profile)
+
+    notify_member(
+        db, profile,
+        f"[FECODAS] Étape 1/3 validée — Licence #{app.id}",
+        f"Bonjour {profile.first_name}, votre Entraîneur / Coach a validé l'étape 1 de votre demande de licence. Le dossier passe maintenant à l'étape 2 (Directeur Technique).",
+        channel_override=app.response_channel,
+        related_entity=f"license:{app.id}",
+    )
+    db.add(AuditLog(
+        actor_user_id=actor_id, actor_name=actor_name, actor_role=actor_role,
+        action="LICENSE_VALIDATED_COACH", target_type="license_application", target_id=str(app.id),
+        details=f"Étape 1 (Entraîneur / Coach) validée → statut pending_dt. Commentaire : {app.coach_comment}",
+        ip_address=ip,
+    ))
+
+
+@router.post("/{app_id}/validate-coach")
 @router.post("/{app_id}/coach-review")
-def coach_review(
+def validate_by_coach(
     app_id: int,
     payload: ValidationDecisionRequest,
     request: Request,
-    user: User = Depends(require_roles("entraineur", "directeur_technique", "president", write_required=True)),
+    user: User = Depends(require_roles("entraineur", "coach_national", "coach_adjoint", "directeur_technique", "directeur_technique_adjoint", "president", write_required=True)),
     db: Session = Depends(get_db),
 ):
-    app = db.query(LicenseApplication).options(joinedload(LicenseApplication.profile)).filter(LicenseApplication.id == app_id).first()
+    app = (
+        db.query(LicenseApplication)
+        .options(
+            joinedload(LicenseApplication.profile).joinedload(MemberProfile.disciplines),
+            joinedload(LicenseApplication.profile).joinedload(MemberProfile.club),
+            joinedload(LicenseApplication.profile).joinedload(MemberProfile.user),
+        )
+        .filter(LicenseApplication.id == app_id)
+        .first()
+    )
     if not app:
         raise HTTPException(status_code=404, detail="Demande de licence introuvable.")
-    app.coach_reviewed_by = user.id
-    app.coach_reviewed_at = datetime.now(timezone.utc)
-    prefix = "[Avis favorable Entraîneur]" if payload.decision == "approve" else "[Réserve Entraîneur]"
-    app.coach_comment = f"{prefix} {payload.comment or ''}".strip()
+    if app.status != "pending_coach":
+        raise HTTPException(status_code=400, detail=f"Cette demande n'est pas en attente de validation Entraîneur/Coach (statut actuel : {app.status}).")
 
-    db.add(AuditLog(
-        actor_user_id=user.id,
-        actor_name=_actor_label(user),
-        actor_role=user.role,
-        action="LICENSE_COACH_REVIEWED",
-        target_type="license_application",
-        target_id=str(app.id),
-        details=app.coach_comment,
-        ip_address=request.client.host if request.client else None,
-    ))
+    _execute_coach_step(
+        db, app, payload.decision, payload.comment,
+        user.id, _actor_label(user), user.role,
+        ip=request.client.host if request.client else None,
+    )
     db.commit()
-    return serialize_application(app, db)
+    return serialize_application(app, db, include_tokens=True)
 
 
 @router.post("/{app_id}/validate-dt")
@@ -375,7 +500,7 @@ def validate_by_dt(
     app_id: int,
     payload: ValidationDecisionRequest,
     request: Request,
-    user: User = Depends(require_roles("directeur_technique", "president", write_required=True)),
+    user: User = Depends(require_roles("directeur_technique", "directeur_technique_adjoint", "president", write_required=True)),
     db: Session = Depends(get_db),
 ):
     app = (
@@ -391,7 +516,7 @@ def validate_by_dt(
     if not app:
         raise HTTPException(status_code=404, detail="Demande introuvable.")
     if app.status != "pending_dt":
-        raise HTTPException(status_code=400, detail=f"Cette demande n'est pas en attente de validation technique (statut actuel : {app.status}).")
+        raise HTTPException(status_code=400, detail=f"La validation Directeur Technique (Étape 2) requiert d'abord la validation de l'Entraîneur/Coach (statut actuel : {app.status}).")
 
     now = datetime.now(timezone.utc)
     profile = app.profile
@@ -400,7 +525,8 @@ def validate_by_dt(
         app.status = "rejected"
         app.rejected_by = user.id
         app.rejected_at = now
-        app.rejection_reason = payload.comment or "Refusé par le Directeur Technique."
+        app.rejection_reason = payload.comment or "Refusé par le Directeur Technique (Étape 2)."
+        app.dt_action_token = None
         profile.license_status = "rejected"
         db.add(AuditLog(
             actor_user_id=user.id,
@@ -414,7 +540,7 @@ def validate_by_dt(
         ))
         notify_member(
             db, profile,
-            f"[FECODAS] Demande de licence #{app.id} — Action requise",
+            f"[FECODAS] Demande de licence #{app.id} — Action requise (Étape 2)",
             f"Bonjour {profile.first_name}, votre demande de licence n'a pas été validée par le Directeur Technique. Motif : {app.rejection_reason}",
             channel_override=app.response_channel,
             related_entity=f"license:{app.id}",
@@ -422,10 +548,9 @@ def validate_by_dt(
         db.commit()
         return serialize_application(app, db)
 
-    # Approved by DT
     app.dt_validated_by = user.id
     app.dt_validated_at = now
-    app.dt_comment = payload.comment or "Niveau sportif et discipline validés."
+    app.dt_comment = payload.comment or "Niveau sportif et discipline validés (Étape 2)."
     app.dt_action_token = None
 
     require_sg = get_setting(db, "require_sg_step", "false").lower() == "true"
@@ -434,7 +559,7 @@ def validate_by_dt(
         profile.license_status = "pending_sg"
         sg_email = get_setting(db, "sg_email", settings.SG_EMAIL)
         sg_phone = get_setting(db, "sg_phone", settings.SG_PHONE)
-        msg = f"Le dossier de licence #{app.id} ({profile.first_name} {profile.last_name}) a été validé par le Directeur Technique et attend votre contrôle administratif (SG)."
+        msg = f"Le dossier de licence #{app.id} ({profile.first_name} {profile.last_name}) a été validé par l'Entraîneur et le Directeur Technique et attend votre contrôle administratif (SG)."
         send_email_notification(db, sg_email, f"[FECODAS] Contrôle administratif SG requis (#{app.id})", msg, recipient_name="Secrétaire Général", related_entity=f"license:{app.id}")
         send_whatsapp_notification(db, sg_phone, msg, recipient_name="Secrétaire Général", subject=f"Contrôle SG #{app.id}", related_entity=f"license:{app.id}")
     else:
@@ -444,8 +569,8 @@ def validate_by_dt(
 
     notify_member(
         db, profile,
-        f"[FECODAS] Étape 1 validée — Licence #{app.id}",
-        f"Bonjour {profile.first_name}, le Directeur Technique a validé votre dossier technique. Votre demande passe maintenant à l'étape finale ({'Secrétaire Général puis Président' if require_sg else 'Validation finale du Président'}).",
+        f"[FECODAS] Étape 2/3 validée — Licence #{app.id}",
+        f"Bonjour {profile.first_name}, le Directeur Technique a validé l'étape 2 de votre dossier. Votre demande passe maintenant à l'étape finale ({'Secrétaire Général puis Président' if require_sg else 'Validation finale du Président'}).",
         channel_override=app.response_channel,
         related_entity=f"license:{app.id}",
     )
@@ -457,7 +582,7 @@ def validate_by_dt(
         action="LICENSE_VALIDATED_DT",
         target_type="license_application",
         target_id=str(app.id),
-        details=f"Étape 1 (Directeur Technique) validée → statut {app.status}. Commentaire : {app.dt_comment}",
+        details=f"Étape 2 (Directeur Technique) validée → statut {app.status}. Commentaire : {app.dt_comment}",
         ip_address=request.client.host if request.client else None,
     ))
     db.commit()
@@ -469,7 +594,7 @@ def validate_by_sg(
     app_id: int,
     payload: ValidationDecisionRequest,
     request: Request,
-    user: User = Depends(require_roles("secretaire_general", "president", write_required=True)),
+    user: User = Depends(require_roles("secretaire_general", "secretaire_general_adjoint", "president", write_required=True)),
     db: Session = Depends(get_db),
 ):
     app = (
@@ -560,7 +685,7 @@ def validate_by_president(
     if app.status != "pending_president":
         raise HTTPException(
             status_code=400,
-            detail=f"La validation finale Président requiert la validation préalable du Directeur Technique (statut actuel : {app.status}).",
+            detail=f"La validation finale Président (Étape 3) requiert d'abord les étapes Entraîneur et Directeur Technique (statut actuel : {app.status}).",
         )
 
     ip = request.client.host if request.client else None
@@ -641,6 +766,17 @@ def execute_direct_validation_link(
     stage = data["stage"]
     ip = request.client.host if request.client else None
 
+    if stage == "coach":
+        if app.status != "pending_coach":
+            raise HTTPException(status_code=400, detail="Ce dossier a déjà été traité à l'étape Entraîneur / Coach.")
+        _execute_coach_step(
+            db, app, payload.decision,
+            payload.comment or "Validé par l'Entraîneur / Coach via lien sécurisé.",
+            None, f"Entraîneur / Coach ({data['email']})", "entraineur", ip=ip,
+        )
+        db.commit()
+        return serialize_application(app, db)
+
     if stage == "dt":
         if app.status != "pending_dt":
             raise HTTPException(status_code=400, detail="Ce dossier a déjà été traité à l'étape Directeur Technique.")
@@ -650,7 +786,7 @@ def execute_direct_validation_link(
             app.rejection_reason = payload.comment or "Refusé via lien email Directeur Technique."
             app.profile.license_status = "rejected"
             app.dt_action_token = None
-            notify_member(db, app.profile, f"[FECODAS] Demande #{app.id} refusée", app.rejection_reason, related_entity=f"license:{app.id}")
+            notify_member(db, app.profile, f"[FECODAS] Demande #{app.id} refusée", app.rejection_reason, channel_override=app.response_channel, related_entity=f"license:{app.id}")
         else:
             app.dt_validated_at = datetime.now(timezone.utc)
             app.dt_comment = payload.comment or "Validé par le Directeur Technique via lien sécurisé."
@@ -681,7 +817,7 @@ def execute_direct_validation_link(
             app.rejection_reason = payload.comment or "Refusé via lien sécurisé Président."
             app.profile.license_status = "rejected"
             app.president_action_token = None
-            notify_member(db, app.profile, f"[FECODAS] Décision licence #{app.id}", app.rejection_reason, related_entity=f"license:{app.id}")
+            notify_member(db, app.profile, f"[FECODAS] Décision licence #{app.id}", app.rejection_reason, channel_override=app.response_channel, related_entity=f"license:{app.id}")
         else:
             _finalize_president_approval(
                 db, app, None, f"Président FECODAS ({data['email']})", "president",

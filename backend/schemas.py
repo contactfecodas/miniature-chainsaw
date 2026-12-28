@@ -202,7 +202,7 @@ class BroadcastCreateRequest(BaseModel):
     channel: str = Field(default="both", pattern="^(email|whatsapp|both)$")
     target_audience: str = Field(
         default="all",
-        pattern="^(all|dancers_staff|dancers|staff|direction|discipline|club|event)$",
+        pattern="^(all|dancers_staff|dancers|staff|medical|direction|discipline|club|event)$",
     )
     filter_value: Optional[str] = None
 
@@ -215,6 +215,8 @@ class FederationSettingsUpdateRequest(BaseModel):
     technical_director_phone: Optional[str] = None
     sg_email: Optional[str] = None
     sg_phone: Optional[str] = None
+    coach_email: Optional[str] = None
+    coach_phone: Optional[str] = None
     require_sg_step: Optional[bool] = None
     license_fee_usd: Optional[float] = None
     annual_membership_fee_usd: Optional[float] = None

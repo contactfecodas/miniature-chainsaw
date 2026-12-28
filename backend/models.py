@@ -197,6 +197,7 @@ class LicenseApplication(Base):
     rejected_at = Column(DateTime, nullable=True)
 
     # Direct email validation tokens (hashed or stored nonce)
+    coach_action_token = Column(Text, nullable=True)
     dt_action_token = Column(Text, nullable=True)
     president_action_token = Column(Text, nullable=True)
 
