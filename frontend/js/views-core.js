@@ -376,34 +376,54 @@ window.ViewsCore = {
         ${isOfficial && permissions.can_write && !permissions.validator_approved && !['observateur', 'interprete', 'staff_medical'].includes(user.role)
           ? `<div class="alert alert-danger">⚠️ <b>Habilitation en attente :</b> votre compte officiel doit d'abord être <b>validé par le Président ou le Vice-Président</b> avant de pouvoir valider des athlètes ou des licences.</div>` : ''}
 
-        <div class="grid-4" style="margin-bottom:18px;">
-          <div class="kpi-card">
-            <div class="kpi-label">Membres Fédéraux</div>
-            <div class="kpi-value">${stats.members.total}</div>
-            <div class="kpi-sub">${stats.members.dancers} danseurs • ${stats.members.staff} tech • ${stats.members.medical || 0} médical • ${stats.members.direction} direction</div>
+        ${stats.scope === 'official' && stats.members ? `
+          <div class="grid-4" style="margin-bottom:18px;">
+            <div class="kpi-card">
+              <div class="kpi-label">Fichier Membres</div>
+              <div class="kpi-value">${stats.members.total}</div>
+              <div class="kpi-sub">${stats.members.dancers} danseurs • ${stats.members.staff} tech • ${stats.members.medical || 0} médical • ${stats.members.direction} direction</div>
+            </div>
+            <div class="kpi-card green">
+              <div class="kpi-label">Licences Actives</div>
+              <div class="kpi-value">${stats.licenses.active}</div>
+              <div class="kpi-sub">Registre officiel FECODAS</div>
+            </div>
+            <div class="kpi-card gold">
+              <div class="kpi-label">Validations en attente</div>
+              <div class="kpi-value">${stats.licenses.total_pending}</div>
+              <div class="kpi-sub">Coach: ${stats.licenses.pending_coach || 0} • DT: ${stats.licenses.pending_dt} • Prés.: ${stats.licenses.pending_president}</div>
+            </div>
+            <div class="kpi-card ${stats.finance ? (stats.finance.balance >= 0 ? 'green' : 'red') : ''}">
+              ${stats.finance ? `
+                <div class="kpi-label">Solde Trésorerie</div>
+                <div class="kpi-value">${stats.finance.balance.toFixed(0)} $</div>
+                <div class="kpi-sub">Recettes ${stats.finance.revenue}$ • Dépenses ${stats.finance.expenses}$</div>
+              ` : `
+                <div class="kpi-label">Événements à venir</div>
+                <div class="kpi-value">${stats.upcoming_events}</div>
+                <div class="kpi-sub">Calendrier National &amp; WDSF</div>
+              `}
+            </div>
           </div>
-          <div class="kpi-card green">
-            <div class="kpi-label">Licences Actives</div>
-            <div class="kpi-value">${stats.licenses.active}</div>
-            <div class="kpi-sub">Registre officiel FECODAS</div>
-          </div>
-          <div class="kpi-card gold">
-            <div class="kpi-label">Validations en attente</div>
-            <div class="kpi-value">${stats.licenses.total_pending}</div>
-            <div class="kpi-sub">Coach: ${stats.licenses.pending_coach || 0} • DT: ${stats.licenses.pending_dt} • Prés.: ${stats.licenses.pending_president}</div>
-          </div>
-          <div class="kpi-card ${stats.finance ? (stats.finance.balance >= 0 ? 'green' : 'red') : ''}">
-            ${stats.finance ? `
-              <div class="kpi-label">Solde Trésorerie</div>
-              <div class="kpi-value">${stats.finance.balance.toFixed(0)} $</div>
-              <div class="kpi-sub">Recettes ${stats.finance.revenue}$ • Dépenses ${stats.finance.expenses}$</div>
-            ` : `
-              <div class="kpi-label">Événements à venir</div>
+        ` : `
+          <div class="grid-3" style="margin-bottom:18px;">
+            <div class="kpi-card green">
+              <div class="kpi-label">Mon Statut Licence</div>
+              <div class="kpi-value" style="font-size:1.25rem;">${esc(profile.license_number || 'En attente')}</div>
+              <div class="kpi-sub">Dossier personnel privé (confidentiel)</div>
+            </div>
+            <div class="kpi-card gold">
+              <div class="kpi-label">Mes Demandes</div>
+              <div class="kpi-value">${myApps.length}</div>
+              <div class="kpi-sub">Suivi en temps réel (3 étapes)</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Compétitions à venir</div>
               <div class="kpi-value">${stats.upcoming_events}</div>
-              <div class="kpi-sub">Calendrier National &amp; WDSF</div>
-            `}
+              <div class="kpi-sub">Calendrier FECODAS &amp; WDSF</div>
+            </div>
           </div>
-        </div>
+        `}
 
         <div class="grid-2">
           <div class="card">

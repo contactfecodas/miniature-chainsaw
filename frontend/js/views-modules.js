@@ -710,112 +710,273 @@ window.ViewsModules = {
   },
 
   // ---------------------------------------------------------------------------
-  // 3. MEMBERS DIRECTORY & RBAC (Roles + Read-Only Management)
+  // 3. INTERACTIVE FILTERABLE MEMBERS FILE & RBAC (On-demand consultation by category/discipline)
   // ---------------------------------------------------------------------------
   async renderMembers(container) {
-    const { permissions } = window.AppState.session;
-    container.innerHTML = `<div class="card">Chargement de l'annuaire fédéral...</div>`;
+    const { user, permissions } = window.AppState.session;
+    container.innerHTML = `<div class="card">Chargement du fichier des membres...</div>`;
     try {
-      const [members, catalog] = await Promise.all([
-        API.request('/api/members'),
-        API.request('/api/members/catalog')
-      ]);
+      const catalog = await API.request('/api/members/catalog');
+
+      const isDirector = ['president', 'vice_president'].includes(user.role);
+      const isSG = ['secretaire_general', 'secretaire_general_adjoint', 'tresorier', 'observateur', 'interprete'].includes(user.role);
+      const isTechOrCoach = ['directeur_technique', 'directeur_technique_adjoint', 'entraineur', 'coach_national', 'coach_adjoint', 'staff_medical'].includes(user.role);
+
+      const scopeBanner = isDirector
+        ? '🔑 <b>Accès Direction (Président / Vice-Président)</b> : vous avez accès à tous les dossiers de la fédération (Athlètes, DT, Coachs, Médical, SG, Présidence).'
+        : (isSG
+          ? '📋 <b>Accès Secrétariat Général / Administration</b> : vous avez accès aux dossiers des Athlètes, DT, Coachs, Staff Médical et Adjoints (les dossiers de la Présidence restent confidentiels).'
+          : '🏅 <b>Accès Sportif (Directeur Technique / Coach / Médical)</b> : vous avez accès à tous les dossiers des Athlètes / Danseurs (filtrables par discipline, club ou ville).');
+
+      const allowedCats = isDirector
+        ? [
+            ['danseur', 'Danseurs / Athlètes'],
+            ['staff_technique', 'Staff Technique & Officiels'],
+            ['staff_medical', 'Staff Médical'],
+            ['direction', 'Direction / Bureau Exécutif']
+          ]
+        : (isSG
+          ? [
+              ['danseur', 'Danseurs / Athlètes'],
+              ['staff_technique', 'Staff Technique & Officiels'],
+              ['staff_medical', 'Staff Médical'],
+              ['direction', 'Administration / Bureau (hors Présidence)']
+            ]
+          : [['danseur', 'Danseurs / Athlètes']]);
 
       container.innerHTML = `
         <div class="card">
           <div class="card-header">
             <div>
-              <div class="card-title">Base de Données Membres par Catégorie &amp; Habilitation Validateurs (RBAC)</div>
-              <div class="card-subtitle">Tout officiel qui valide des athlètes/licences doit d'abord être habilité par le Président ou Vice-Président</div>
+              <div class="card-title">📂 Fichier Interactif des Membres &amp; Athlètes</div>
+              <div class="card-subtitle">Choisissez une catégorie ou une discipline pour ouvrir et filtrer les dossiers autorisés</div>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <a class="btn btn-success btn-sm" href="${API.downloadUrl('/api/members/export/excel')}" target="_blank">📊 Fichier Excel par Catégorie (.xlsx)</a>
-              <a class="btn btn-outline btn-sm" href="${API.downloadUrl('/api/members/export/csv')}" target="_blank">📄 Export CSV Complet</a>
+              <a class="btn btn-success btn-sm" id="btn-export-mem-xlsx" href="${API.downloadUrl('/api/members/export/excel')}" target="_blank">📊 Excel par Catégorie (.xlsx)</a>
+              <a class="btn btn-outline btn-sm" id="btn-export-mem-csv" href="${API.downloadUrl('/api/members/export/csv')}" target="_blank">📄 Export CSV</a>
             </div>
           </div>
 
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
-            <select class="form-control" id="m-cat" style="max-width:230px;">
-              <option value="">Toutes catégories</option>
-              <option value="danseur">Danseurs / Athlètes</option>
-              <option value="staff_technique">Staff Technique &amp; Officiels</option>
-              <option value="staff_medical">Staff Médical</option>
-              <option value="direction">Direction / Bureau Exécutif</option>
-            </select>
-            <input class="form-control" id="m-search" placeholder="Nom, surnom, licence FCD/..., matricule FCD-MAT-..., email..." style="max-width:340px;" />
+          <div class="alert" style="font-size:0.84rem;">${scopeBanner}</div>
+
+          <div style="margin-bottom:14px;">
+            <div class="form-label">Accès rapide par Catégorie :</div>
+            <div class="chip-group" id="quick-cat-chips">
+              ${allowedCats.map(([k, lbl]) => `<button type="button" class="chip-toggle" data-cat="${k}">${esc(lbl)}</button>`).join('')}
+              ${(isDirector || isSG) ? `<button type="button" class="chip-toggle" data-cat="ALL">Tout mon périmètre</button>` : ''}
+            </div>
           </div>
 
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr><th>Membre</th><th>Catégorie &amp; Club</th><th>Disciplines / Fonction</th><th>Licence / Matricule</th><th>Rôle &amp; Habilitation</th>${permissions.can_admin ? '<th>Gestion Présidence</th>' : ''}</tr>
-              </thead>
-              <tbody id="members-tbody"></tbody>
-            </table>
+          <div style="margin-bottom:14px;">
+            <div class="form-label">Accès rapide par Discipline (ex: Salsa, Breaking, Latine…) :</div>
+            <div class="chip-group" id="quick-disc-chips">
+              ${catalog.disciplines.map((d) => `<button type="button" class="chip-toggle" data-disc="${d.id}">${esc(d.name)}</button>`).join('')}
+            </div>
+          </div>
+
+          <div class="grid-4" style="margin-bottom:12px;">
+            <select class="form-control" id="m-cat">
+              <option value="">Catégorie : Toutes autorisées</option>
+              ${allowedCats.map(([k, lbl]) => `<option value="${k}">${esc(lbl)}</option>`).join('')}
+            </select>
+            <select class="form-control" id="m-disc">
+              <option value="">Discipline : Toutes</option>
+              ${catalog.disciplines.map((d) => `<option value="${d.id}">${esc(d.name)}</option>`).join('')}
+            </select>
+            <select class="form-control" id="m-club">
+              <option value="">Club : Tous</option>
+              ${catalog.clubs.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}
+            </select>
+            <input class="form-control" id="m-search" placeholder="Nom, surnom, ville, licence..." />
+          </div>
+
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px;">
+            <button class="btn btn-primary btn-sm" id="btn-run-member-query" type="button">🔍 Consulter les dossiers sélectionnés</button>
+            <button class="btn btn-outline btn-sm" id="btn-reset-member-query" type="button">Effacer les filtres</button>
+          </div>
+
+          <div id="members-result-area">
+            <div style="text-align:center;padding:34px 16px;background:#F8FAFC;border:1.5px dashed #CBD5E1;border-radius:12px;">
+              <div style="font-size:1.5rem;margin-bottom:6px;">📂</div>
+              <div style="font-weight:800;color:var(--navy);font-size:1rem;">Sélectionnez une catégorie ou une discipline ci-dessus</div>
+              <div style="font-size:0.84rem;color:var(--muted);margin-top:4px;">
+                Exemple : cliquez sur <b>Salsa</b>, <b>Break / Breaking</b> ou <b>Danseurs / Athlètes</b> pour ouvrir uniquement les dossiers correspondants.
+              </div>
+            </div>
           </div>
         </div>
       `;
 
-      const renderRows = () => {
+      const updateExportLinks = () => {
         const cat = document.getElementById('m-cat').value;
-        const q = document.getElementById('m-search').value.trim().toLowerCase();
-        const filtered = members.filter((m) => {
-          if (cat && m.profile_category !== cat) return false;
-          if (q && !`${m.full_name} ${m.athlete_nickname || ''} ${m.email || ''} ${m.phone_primary || ''} ${m.license_number || ''} ${m.official_matricule || ''} ${m.club_name || ''}`.toLowerCase().includes(q)) return false;
-          return true;
-        });
-
-        document.getElementById('members-tbody').innerHTML = filtered.map((m) => `
-          <tr>
-            <td>
-              <b>${esc(m.full_name)}</b> ${m.athlete_nickname ? `<span class="badge badge-gold">« ${esc(m.athlete_nickname)} »</span>` : ''}<br/>
-              <span style="font-size:0.76rem;color:var(--muted);">${esc(m.email || 'Sans email')} • ${esc(m.phone_primary || '—')}</span>
-            </td>
-            <td>
-              <span class="badge badge-navy">${esc(t('cat_' + m.profile_category))}</span><br/>
-              <span style="font-size:0.76rem;color:var(--muted);">${esc(m.club_name || 'FECODAS Direct')}</span>
-            </td>
-            <td>
-              ${m.disciplines.map((d) => `<span class="badge badge-blue" style="margin:1px;">${esc(d.name)}</span>`).join('') || esc(m.federation_function || m.sub_category || '—')}
-            </td>
-            <td>
-              ${m.license_number ? `<div style="font-weight:800;font-size:0.8rem;color:var(--navy);">${esc(m.license_number)}</div>` : ''}
-              ${m.official_matricule ? `<div style="font-weight:800;font-size:0.78rem;color:var(--royal);">Mat: ${esc(m.official_matricule)}</div>` : ''}
-              ${statusBadge(m.license_status)}
-            </td>
-            <td>
-              <span class="badge badge-gray">${esc(t('role_' + m.role))}</span><br/>
-              <span class="badge ${m.access_mode === 'read_only' ? 'badge-gold' : 'badge-green'}" style="margin-top:3px;">
-                ${m.access_mode === 'read_only' ? '🔒 Lecture seule' : '✏️ Lecture & Écriture'}
-              </span>
-              ${m.role !== 'danseur' ? `<br/><span class="badge ${m.validator_approved ? 'badge-green' : 'badge-red'}" style="margin-top:3px;">${m.validator_approved ? '✓ Validateur Habilité' : '⏳ Non habilité (Prés/VP)'}</span>` : ''}
-            </td>
-            ${permissions.can_admin ? `
-              <td style="white-space:nowrap;">
-                <button class="btn btn-outline btn-sm" onclick='ViewsModules.openRoleModal(${JSON.stringify({
-                  user_id: m.user_id,
-                  name: m.full_name,
-                  role: m.role,
-                  access_mode: m.access_mode,
-                  validator_approved: m.validator_approved,
-                  is_active: m.is_active,
-                  managed_club_id: m.managed_club_id
-                })}, ${JSON.stringify(catalog.clubs)})'>Droits</button>
-                ${m.role !== 'danseur' && !['president', 'vice_president'].includes(m.role)
-                  ? `<button class="btn ${m.validator_approved ? 'btn-danger' : 'btn-success'} btn-sm" onclick="ViewsModules.toggleValidatorApproval(${m.user_id}, ${!m.validator_approved})">
-                      ${m.validator_approved ? 'Révoquer' : '✓ Habiliter'}
-                    </button>` : ''}
-              </td>
-            ` : ''}
-          </tr>
-        `).join('') || '<tr><td colspan="6">Aucun membre trouvé.</td></tr>';
+        const disc = document.getElementById('m-disc').value;
+        const qs = new URLSearchParams();
+        if (cat) qs.set('category', cat);
+        if (disc) qs.set('discipline_id', disc);
+        const qStr = qs.toString() ? `?${qs.toString()}` : '';
+        document.getElementById('btn-export-mem-xlsx').href = API.downloadUrl(`/api/members/export/excel${qStr}`);
+        document.getElementById('btn-export-mem-csv').href = API.downloadUrl(`/api/members/export/csv${qStr}`);
       };
 
-      document.getElementById('m-cat').onchange = renderRows;
-      document.getElementById('m-search').oninput = renderRows;
-      renderRows();
+      const loadFilteredMembers = async () => {
+        updateExportLinks();
+        const cat = document.getElementById('m-cat').value;
+        const disc = document.getElementById('m-disc').value;
+        const club = document.getElementById('m-club').value;
+        const q = document.getElementById('m-search').value.trim();
+
+        const qs = new URLSearchParams();
+        if (cat) qs.set('category', cat);
+        if (disc) qs.set('discipline_id', disc);
+        if (club) qs.set('club_id', club);
+        if (q) qs.set('q', q);
+
+        const area = document.getElementById('members-result-area');
+        area.innerHTML = `<div class="card-subtitle">Chargement des dossiers filtrés...</div>`;
+        try {
+          const members = await API.request(`/api/members?${qs.toString()}`);
+          area.innerHTML = `
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
+              <div style="font-weight:800;color:var(--navy);">${members.length} dossier(s) trouvé(s)</div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr><th>Membre</th><th>Catégorie &amp; Club</th><th>Disciplines / Fonction</th><th>Licence / Matricule</th><th>Rôle &amp; Habilitation</th><th>Dossier / Actions</th></tr>
+                </thead>
+                <tbody>
+                  ${members.map((m) => `
+                    <tr>
+                      <td>
+                        <b>${esc(m.full_name)}</b> ${m.athlete_nickname ? `<span class="badge badge-gold">« ${esc(m.athlete_nickname)} »</span>` : ''}<br/>
+                        <span style="font-size:0.76rem;color:var(--muted);">${esc(m.residence_city || '—')} • ${esc(m.email || 'Sans email')} • ${esc(m.phone_primary || '—')}</span>
+                      </td>
+                      <td>
+                        <span class="badge badge-navy">${esc(t('cat_' + m.profile_category))}</span><br/>
+                        <span style="font-size:0.76rem;color:var(--muted);">${esc(m.club_name || 'FECODAS Direct')}</span>
+                      </td>
+                      <td>
+                        ${m.disciplines.map((d) => `<span class="badge badge-blue" style="margin:1px;">${esc(d.name)}</span>`).join('') || esc(m.federation_function || m.sub_category || '—')}
+                      </td>
+                      <td>
+                        ${m.license_number ? `<div style="font-weight:800;font-size:0.8rem;color:var(--navy);">${esc(m.license_number)}</div>` : ''}
+                        ${m.official_matricule ? `<div style="font-weight:800;font-size:0.78rem;color:var(--royal);">Mat: ${esc(m.official_matricule)}</div>` : ''}
+                        ${statusBadge(m.license_status)}
+                      </td>
+                      <td>
+                        <span class="badge badge-gray">${esc(t('role_' + m.role))}</span><br/>
+                        <span class="badge ${m.access_mode === 'read_only' ? 'badge-gold' : 'badge-green'}" style="margin-top:3px;">
+                          ${m.access_mode === 'read_only' ? '🔒 Lecture seule' : '✏️ Lecture & Écriture'}
+                        </span>
+                        ${m.role !== 'danseur' ? `<br/><span class="badge ${m.validator_approved ? 'badge-green' : 'badge-red'}" style="margin-top:3px;">${m.validator_approved ? '✓ Validateur Habilité' : '⏳ Non habilité (Prés/VP)'}</span>` : ''}
+                      </td>
+                      <td style="white-space:nowrap;">
+                        <button class="btn btn-primary btn-sm" onclick="ViewsModules.openMemberDossierModal(${m.id})">👁️ Dossier</button>
+                        ${permissions.can_admin ? `
+                          <button class="btn btn-outline btn-sm" onclick='ViewsModules.openRoleModal(${JSON.stringify({
+                            user_id: m.user_id,
+                            name: m.full_name,
+                            role: m.role,
+                            access_mode: m.access_mode,
+                            validator_approved: m.validator_approved,
+                            is_active: m.is_active,
+                            managed_club_id: m.managed_club_id
+                          })}, ${JSON.stringify(catalog.clubs)})'>Droits</button>
+                          ${m.role !== 'danseur' && !['president', 'vice_president'].includes(m.role)
+                            ? `<button class="btn ${m.validator_approved ? 'btn-danger' : 'btn-success'} btn-sm" onclick="ViewsModules.toggleValidatorApproval(${m.user_id}, ${!m.validator_approved})">
+                                ${m.validator_approved ? 'Révoquer' : '✓ Habiliter'}
+                              </button>` : ''}
+                        ` : ''}
+                      </td>
+                    </tr>
+                  `).join('') || '<tr><td colspan="6" class="card-subtitle">Aucun dossier ne correspond à ce filtre.</td></tr>'}
+                </tbody>
+              </table>
+            </div>
+          `;
+        } catch (err) {
+          area.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`;
+        }
+      };
+
+      // Quick Category chips
+      container.querySelectorAll('#quick-cat-chips .chip-toggle').forEach((chip) => {
+        chip.onclick = () => {
+          container.querySelectorAll('#quick-cat-chips .chip-toggle').forEach((c) => c.classList.remove('selected'));
+          chip.classList.add('selected');
+          document.getElementById('m-cat').value = chip.dataset.cat === 'ALL' ? '' : chip.dataset.cat;
+          loadFilteredMembers();
+        };
+      });
+
+      // Quick Discipline chips (e.g. Salsa, Breaking, Latine...)
+      container.querySelectorAll('#quick-disc-chips .chip-toggle').forEach((chip) => {
+        chip.onclick = () => {
+          const already = chip.classList.contains('selected');
+          container.querySelectorAll('#quick-disc-chips .chip-toggle').forEach((c) => c.classList.remove('selected'));
+          if (already) {
+            document.getElementById('m-disc').value = '';
+          } else {
+            chip.classList.add('selected');
+            document.getElementById('m-disc').value = chip.dataset.disc;
+            if (!document.getElementById('m-cat').value) document.getElementById('m-cat').value = 'danseur';
+          }
+          loadFilteredMembers();
+        };
+      });
+
+      document.getElementById('btn-run-member-query').onclick = loadFilteredMembers;
+      document.getElementById('m-cat').onchange = loadFilteredMembers;
+      document.getElementById('m-disc').onchange = loadFilteredMembers;
+      document.getElementById('m-club').onchange = loadFilteredMembers;
+      document.getElementById('m-search').onkeydown = (e) => { if (e.key === 'Enter') loadFilteredMembers(); };
+      document.getElementById('btn-reset-member-query').onclick = () => this.renderMembers(container);
     } catch (err) {
       container.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`;
+    }
+  },
+
+  async openMemberDossierModal(profileId) {
+    openModal(`<div class="card-title">Ouverture du dossier...</div>`);
+    try {
+      const m = await API.request(`/api/members/${profileId}`);
+      const waDigits = (m.whatsapp_number || m.phone_primary || '').replace(/[^0-9]/g, '');
+      openModal(`
+        <div class="card-header">
+          <div>
+            <div class="card-title">Dossier Individuel — ${esc(m.full_name)} ${m.athlete_nickname ? '« ' + esc(m.athlete_nickname) + ' »' : ''}</div>
+            <div class="card-subtitle">${esc(t('cat_' + m.profile_category))} ${m.sub_category ? '• ' + esc(m.sub_category) : ''}</div>
+          </div>
+          <button class="btn btn-outline btn-sm" onclick="closeModal()">✕</button>
+        </div>
+        <div style="display:flex;gap:14px;align-items:center;margin-bottom:14px;">
+          ${m.photo_url ? `<img src="${esc(m.photo_url)}" class="avatar" />` : `<div class="avatar">${esc((m.first_name[0] || '') + (m.last_name[0] || ''))}</div>`}
+          <div style="font-size:0.86rem;">
+            ${m.license_number ? `<div><b>N° Licence :</b> <span style="color:var(--navy);font-weight:800;">${esc(m.license_number)}</span></div>` : ''}
+            ${m.official_matricule ? `<div><b>Matricule Officiel :</b> <span style="color:var(--royal);font-weight:800;">${esc(m.official_matricule)}</span></div>` : ''}
+            <div><b>Statut :</b> ${statusBadge(m.license_status)}</div>
+            <div><b>Club :</b> ${esc(m.club_name || 'FECODAS Direct')}</div>
+          </div>
+        </div>
+        <div style="background:#F8FAFC;border:1px solid var(--border);border-radius:10px;padding:12px;font-size:0.84rem;line-height:1.75;">
+          <div><b>Sexe / Naissance :</b> ${esc(m.gender || '—')} • ${fmtDate(m.birth_date)} (${esc(m.birth_city || '—')}) • ${esc(m.nationality || '—')}</div>
+          <div><b>Résidence :</b> ${esc(m.residence_city || '—')} — ${esc(m.physical_address || '—')}</div>
+          <div><b>Email :</b> ${esc(m.email || '—')} • <b>Tél / WhatsApp :</b> ${esc(m.phone_primary || '—')} / ${esc(m.whatsapp_number || '—')}</div>
+          <div><b>Pièce ID :</b> ${esc(m.id_doc_type || '—')} — <code>${esc(m.id_doc_number || 'Non renseigné')}</code></div>
+          <div><b>Disciplines :</b> ${esc(m.disciplines.map((d) => d.name).join(', ') || '—')}</div>
+          <div><b>Niveau / Classement :</b> ${esc(m.level || '—')} • Classement : ${esc(m.national_ranking || '—')} (${esc(m.ranking_year || '—')}) • ID WDSF : ${esc(m.wdsf_license_id || '—')}</div>
+          ${m.federation_function ? `<div><b>Fonction :</b> ${esc(m.federation_function)} • <b>Diplômes :</b> ${esc(m.qualifications || '—')}</div>` : ''}
+          <div><b>Réseaux :</b> FB: ${esc(m.facebook_handle || '—')} • IG: ${esc(m.instagram_handle || '—')} • TikTok: ${esc(m.tiktok_handle || '—')}</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">
+          ${m.has_id_scan ? `<a class="btn btn-royal btn-sm" href="${API.downloadUrl('/api/members/' + m.id + '/id-document')}" target="_blank">🪪 Voir scan pièce ID chiffré</a>` : ''}
+          ${waDigits ? `<a class="btn btn-success btn-sm" href="https://wa.me/${waDigits}" target="_blank">💬 Contacter sur WhatsApp</a>` : ''}
+          ${m.email ? `<a class="btn btn-outline btn-sm" href="mailto:${esc(m.email)}">✉️ Envoyer Email</a>` : ''}
+        </div>
+      `);
+    } catch (err) {
+      closeModal();
+      showToast(err.message, 'error');
     }
   },
 

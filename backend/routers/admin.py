@@ -28,6 +28,20 @@ router = APIRouter(prefix="/api/admin", tags=["Administration & Audit"])
 
 @router.get("/dashboard-stats")
 def dashboard_stats(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    upcoming_events = db.query(Event).filter(Event.start_date >= datetime.utcnow()).count()
+    # Dancers ONLY see their own personal counters (never federation-wide member dossiers)
+    if user.role == "danseur":
+        my_pid = user.profile.id if user.profile else -1
+        my_apps = db.query(LicenseApplication).filter(LicenseApplication.profile_id == my_pid).count()
+        my_active = 1 if (user.profile and user.profile.license_status == "approved") else 0
+        return {
+            "scope": "personal",
+            "members": None,
+            "licenses": {"active": my_active, "my_applications": my_apps, "total_pending": 0},
+            "upcoming_events": upcoming_events,
+            "finance": None,
+        }
+
     total_dancers = db.query(MemberProfile).filter(MemberProfile.profile_category == "danseur").count()
     total_staff = db.query(MemberProfile).filter(MemberProfile.profile_category == "staff_technique").count()
     total_medical = db.query(MemberProfile).filter(MemberProfile.profile_category == "staff_medical").count()
@@ -37,12 +51,12 @@ def dashboard_stats(user: User = Depends(get_current_user), db: Session = Depend
     pending_dt = db.query(LicenseApplication).filter(LicenseApplication.status == "pending_dt").count()
     pending_sg = db.query(LicenseApplication).filter(LicenseApplication.status == "pending_sg").count()
     pending_pres = db.query(LicenseApplication).filter(LicenseApplication.status == "pending_president").count()
-    upcoming_events = db.query(Event).filter(Event.start_date >= datetime.utcnow()).count()
 
     confirmed_rev = sum(p.amount for p in db.query(Payment).filter(Payment.status == "confirmed").all())
     total_exp = sum(e.amount for e in db.query(Expense).all())
 
     return {
+        "scope": "official",
         "members": {
             "total": total_dancers + total_staff + total_medical + total_direction,
             "dancers": total_dancers,
@@ -63,7 +77,7 @@ def dashboard_stats(user: User = Depends(get_current_user), db: Session = Depend
             "revenue": round(confirmed_rev, 2),
             "expenses": round(total_exp, 2),
             "balance": round(confirmed_rev - total_exp, 2),
-        } if user.role in ("tresorier", "president", "vice_president", "secretaire_general", "observateur") else None,
+        } if user.role in ("tresorier", "president", "vice_president", "secretaire_general", "secretaire_general_adjoint", "observateur") else None,
     }
 
 

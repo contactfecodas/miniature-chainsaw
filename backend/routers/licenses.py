@@ -407,12 +407,16 @@ def list_license_applications(
 
     if user.role == "danseur":
         query = query.join(MemberProfile).filter(MemberProfile.user_id == user.id)
-    elif user.role in ("entraineur", "coach_adjoint"):
-        query = query.join(MemberProfile).filter(MemberProfile.profile_category == "danseur")
-        if user.managed_club_id:
-            query = query.filter(MemberProfile.club_id == user.managed_club_id)
-        elif user.managed_discipline_id:
-            query = query.filter(MemberProfile.disciplines.any(Discipline.id == user.managed_discipline_id))
+    elif user.role in ("entraineur", "coach_national", "coach_adjoint", "directeur_technique", "directeur_technique_adjoint"):
+        # Coaches and Technical Directors see ALL athlete license applications (+ their own)
+        query = query.join(MemberProfile).filter(
+            (MemberProfile.profile_category == "danseur") | (MemberProfile.user_id == user.id)
+        )
+    elif user.role in ("secretaire_general", "secretaire_general_adjoint"):
+        # SG sees all applications EXCEPT President/Vice-President
+        query = query.join(MemberProfile).join(User, MemberProfile.user_id == User.id).filter(
+            ~User.role.in_(["president", "vice_president"])
+        )
 
     if status_filter:
         query = query.filter(LicenseApplication.status == status_filter)

@@ -337,11 +337,63 @@ async def upload_id_document(
     return {"has_id_scan": True, "encrypted": True}
 
 
+def _apply_member_visibility_scope(query, user: User):
+    """
+    Strict dossier visibility matrix:
+    - danseur: ONLY their own dossier
+    - entraineur / coach_national / coach_adjoint / directeur_technique / directeur_technique_adjoint / staff_medical:
+        ALL athletes/dancers (profile_category == 'danseur') + their own dossier
+    - secretaire_general / secretaire_general_adjoint (SG/CG) / tresorier / observateur / interprete:
+        ALL dossiers EXCEPT President & Vice-President (Direction top leadership)
+    - president / vice_president (Directeur):
+        ALL dossiers of everyone
+    """
+    if user.role == "danseur":
+        return query.filter(MemberProfile.user_id == user.id)
+
+    if user.role in (
+        "entraineur", "coach_national", "coach_adjoint",
+        "directeur_technique", "directeur_technique_adjoint",
+        "staff_medical",
+    ):
+        return query.filter(
+            (MemberProfile.profile_category == "danseur") | (MemberProfile.user_id == user.id)
+        )
+
+    if user.role in (
+        "secretaire_general", "secretaire_general_adjoint",
+        "tresorier", "observateur", "interprete",
+    ):
+        # Can see athletes, DT, coaches, medical, assistants, SG — NEVER President or Vice-President
+        return query.join(User, MemberProfile.user_id == User.id).filter(
+            ~User.role.in_(["president", "vice_president"])
+        )
+
+    # president & vice_president see everyone
+    return query
+
+
+def _can_view_profile(user: User, target: MemberProfile) -> bool:
+    if target.user_id == user.id:
+        return True
+    if user.role in ("president", "vice_president"):
+        return True
+    if user.role == "danseur":
+        return False
+    target_role = target.user.role if target.user else "danseur"
+    if user.role in ("secretaire_general", "secretaire_general_adjoint", "tresorier", "observateur", "interprete"):
+        return target_role not in ("president", "vice_president")
+    if user.role in ("entraineur", "coach_national", "coach_adjoint", "directeur_technique", "directeur_technique_adjoint", "staff_medical"):
+        return target.profile_category == "danseur"
+    return False
+
+
 @router.get("")
 def list_members(
     category: Optional[str] = None,
     club_id: Optional[int] = None,
     discipline_id: Optional[int] = None,
+    city: Optional[str] = None,
     license_status: Optional[str] = None,
     q: Optional[str] = None,
     user: User = Depends(get_current_user),
@@ -351,21 +403,7 @@ def list_members(
         db.query(MemberProfile)
         .options(joinedload(MemberProfile.disciplines), joinedload(MemberProfile.club), joinedload(MemberProfile.user))
     )
-
-    # Strict RBAC isolation
-    if user.role == "danseur":
-        query = query.filter(MemberProfile.user_id == user.id)
-    elif user.role in ("entraineur", "coach_adjoint"):
-        # Club coach ONLY sees dancers of their club or discipline
-        query = query.filter(MemberProfile.profile_category == "danseur")
-        if user.managed_club_id:
-            query = query.filter(MemberProfile.club_id == user.managed_club_id)
-        elif user.managed_discipline_id:
-            query = query.filter(MemberProfile.disciplines.any(Discipline.id == user.managed_discipline_id))
-        else:
-            my_club = user.profile.club_id if user.profile else None
-            if my_club:
-                query = query.filter(MemberProfile.club_id == my_club)
+    query = _apply_member_visibility_scope(query, user)
 
     if category:
         query = query.filter(MemberProfile.profile_category == category)
@@ -373,6 +411,8 @@ def list_members(
         query = query.filter(MemberProfile.club_id == club_id)
     if discipline_id:
         query = query.filter(MemberProfile.disciplines.any(Discipline.id == discipline_id))
+    if city:
+        query = query.filter(MemberProfile.residence_city.ilike(f"%{city.strip()}%"))
     if license_status:
         query = query.filter(MemberProfile.license_status == license_status)
 
@@ -381,7 +421,7 @@ def list_members(
         ql = q.strip().lower()
         profiles = [
             p for p in profiles
-            if ql in f"{p.first_name} {p.last_name} {p.athlete_nickname or ''} {p.email or ''} {p.phone_primary or ''} {p.license_number or ''}".lower()
+            if ql in f"{p.first_name} {p.last_name} {p.athlete_nickname or ''} {p.email or ''} {p.phone_primary or ''} {p.license_number or ''} {p.official_matricule or ''}".lower()
         ]
 
     can_see_full_id = user.role in (
@@ -391,6 +431,29 @@ def list_members(
     return [serialize_profile(p, include_full_id=can_see_full_id) for p in profiles]
 
 
+@router.get("/{profile_id}")
+def get_member_dossier(
+    profile_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    profile = (
+        db.query(MemberProfile)
+        .options(joinedload(MemberProfile.disciplines), joinedload(MemberProfile.club), joinedload(MemberProfile.user))
+        .filter(MemberProfile.id == profile_id)
+        .first()
+    )
+    if not profile:
+        raise HTTPException(status_code=404, detail="Dossier membre introuvable.")
+    if not _can_view_profile(user, profile):
+        raise HTTPException(status_code=403, detail="Vous n'avez pas le droit de consulter ce dossier.")
+
+    can_see_full_id = (profile.user_id == user.id) or (
+        user.role in ("president", "vice_president", "secretaire_general", "secretaire_general_adjoint", "directeur_technique", "directeur_technique_adjoint")
+    )
+    return serialize_profile(profile, include_full_id=can_see_full_id)
+
+
 @router.get("/{profile_id}/id-document")
 def download_encrypted_id_document(
     profile_id: int,
@@ -398,14 +461,22 @@ def download_encrypted_id_document(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    profile = db.query(MemberProfile).filter(MemberProfile.id == profile_id).first()
+    profile = (
+        db.query(MemberProfile)
+        .options(joinedload(MemberProfile.user))
+        .filter(MemberProfile.id == profile_id)
+        .first()
+    )
     if not profile or not profile.id_doc_file_path:
         raise HTTPException(status_code=404, detail="Pièce d'identité non fournie.")
 
-    allowed = (profile.user_id == user.id) or (
-        user.role in (
-            "president", "vice_president", "secretaire_general", "secretaire_general_adjoint",
-            "directeur_technique", "directeur_technique_adjoint",
+    allowed = _can_view_profile(user, profile) and (
+        (profile.user_id == user.id)
+        or (
+            user.role in (
+                "president", "vice_president", "secretaire_general", "secretaire_general_adjoint",
+                "directeur_technique", "directeur_technique_adjoint",
+            )
         )
     )
     if not allowed:
@@ -609,19 +680,28 @@ def _profile_to_export_row(p: MemberProfile, full_id: bool) -> list:
 
 @router.get("/export/excel")
 def export_members_excel_by_category(
+    category: Optional[str] = None,
+    discipline_id: Optional[int] = None,
     user: User = Depends(require_roles(
         "president", "vice_president", "secretaire_general", "secretaire_general_adjoint",
-        "directeur_technique", "directeur_technique_adjoint", "tresorier", "observateur",
+        "directeur_technique", "directeur_technique_adjoint",
+        "entraineur", "coach_national", "coach_adjoint",
+        "tresorier", "observateur",
     )),
     db: Session = Depends(get_db),
 ):
-    """Generates a complete multi-sheet Excel workbook grouped by category with every member field."""
-    profiles = (
+    """Generates a role-scoped multi-sheet Excel workbook grouped by category (optionally filtered)."""
+    query = (
         db.query(MemberProfile)
         .options(joinedload(MemberProfile.disciplines), joinedload(MemberProfile.club), joinedload(MemberProfile.user))
-        .order_by(MemberProfile.profile_category.asc(), MemberProfile.official_matricule.asc(), MemberProfile.last_name.asc())
-        .all()
     )
+    query = _apply_member_visibility_scope(query, user)
+    if category:
+        query = query.filter(MemberProfile.profile_category == category)
+    if discipline_id:
+        query = query.filter(MemberProfile.disciplines.any(Discipline.id == discipline_id))
+
+    profiles = query.order_by(MemberProfile.profile_category.asc(), MemberProfile.official_matricule.asc(), MemberProfile.last_name.asc()).all()
     full_id = user.role in ("president", "vice_president", "secretaire_general", "directeur_technique")
 
     wb = Workbook()
@@ -671,17 +751,23 @@ def export_members_excel_by_category(
 @router.get("/export/csv")
 def export_members_csv(
     category: Optional[str] = None,
+    discipline_id: Optional[int] = None,
     user: User = Depends(require_roles(
         "president", "vice_president", "secretaire_general", "secretaire_general_adjoint",
-        "directeur_technique", "directeur_technique_adjoint", "tresorier", "observateur",
+        "directeur_technique", "directeur_technique_adjoint",
+        "entraineur", "coach_national", "coach_adjoint",
+        "tresorier", "observateur",
     )),
     db: Session = Depends(get_db),
 ):
     query = db.query(MemberProfile).options(
         joinedload(MemberProfile.disciplines), joinedload(MemberProfile.club), joinedload(MemberProfile.user)
     )
+    query = _apply_member_visibility_scope(query, user)
     if category:
         query = query.filter(MemberProfile.profile_category == category)
+    if discipline_id:
+        query = query.filter(MemberProfile.disciplines.any(Discipline.id == discipline_id))
     profiles = query.order_by(MemberProfile.profile_category.asc(), MemberProfile.last_name.asc()).all()
     full_id = user.role in ("president", "vice_president", "secretaire_general", "directeur_technique")
 
