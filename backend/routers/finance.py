@@ -170,7 +170,7 @@ def create_payment(
 
     receipt_num = _next_receipt_number(db)
     # Card gateway in demo mode confirms immediately; bank transfer & mobile money wait for Treasurer verification unless recorded directly by Treasurer
-    auto_confirm = (payload.method == "carte_bancaire") or (user.role in ("tresorier", "president") and payload.method == "especes")
+    auto_confirm = (payload.method == "carte_bancaire") or (user.role in ("tresorier", "president", "vice_president") and payload.method == "especes")
     now = datetime.now(timezone.utc)
 
     p = Payment(

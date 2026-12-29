@@ -125,14 +125,14 @@ window.ViewsCore = {
               Comptes de test rapide (mot de passe : Fecodas2026!)
             </summary>
             <div class="demo-grid" id="demo-accounts-grid">
-              <button class="demo-pill" data-id="spdservs@gmail.com"><b>Président</b>spdservs@gmail.com</button>
-              <button class="demo-pill" data-id="tmateta.feco@gmail.com"><b>Vice-Président</b>tmateta.feco@gmail.com</button>
-              <button class="demo-pill" data-id="fistondimoke@gmail.com"><b>Secrétaire Général (SG)</b>fistondimoke@gmail.com</button>
-              <button class="demo-pill" data-id="khevinnemakengo52@gmail.com"><b>Directeur Technique (DT)</b>khevinnemakengo52@gmail.com</button>
+              <button class="demo-pill" data-id="spdservs@gmail.com"><b>★ Président — Guissy MUANGA</b>07 53 28 42 03 • Privilégié</button>
+              <button class="demo-pill" data-id="tmateta.feco@gmail.com"><b>★ Vice-Président — Théo MATETA</b>06 28 09 49 66 • Privilégié</button>
+              <button class="demo-pill" data-id="fistondimoke@gmail.com"><b>Secrétaire Général — Fiston Dimoke</b>fistondimoke@gmail.com</button>
+              <button class="demo-pill" data-id="khevinnemakengo52@gmail.com"><b>Directeur Technique — Khevinne Makengo</b>khevinnemakengo52@gmail.com</button>
               <button class="demo-pill" data-id="coach.national@fecodas.cd"><b>Coach National</b>Étape 1 Athlètes</button>
               <button class="demo-pill" data-id="tresorier@fecodas.cd"><b>Trésorier Général</b>Paiements &amp; Licences</button>
               <button class="demo-pill" data-id="observateur@fecodas.cd"><b>Observateur (Lecture seule)</b>Consultation uniquement</button>
-              <button class="demo-pill" data-id="danseur@fecodas.cd"><b>Danseur (Licencié)</b>Junior Kasongo • WDSF</button>
+              <button class="demo-pill" data-id="test@fecodas.cd"><b>Danseur Test — Alex Mbombo</b>test@fecodas.cd (Test2026!)</button>
             </div>
           </details>
 
@@ -369,9 +369,10 @@ window.ViewsCore = {
     root.querySelectorAll('.demo-pill').forEach((btn) => {
       btn.onclick = async () => {
         try {
+          const pw = btn.dataset.id === 'test@fecodas.cd' ? 'Test2026!' : 'Fecodas2026!';
           const res = await API.request('/api/auth/login', {
             method: 'POST',
-            body: JSON.stringify({ identifier: btn.dataset.id, password: 'Fecodas2026!' })
+            body: JSON.stringify({ identifier: btn.dataset.id, password: pw })
           });
           API.setToken(res.access_token);
           window.AppState.session = res;

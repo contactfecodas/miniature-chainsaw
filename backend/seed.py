@@ -127,23 +127,33 @@ def seed_database(db: Session) -> None:
             elif row.value in old_demo_vals:
                 row.value = v
 
-        # Migrate demo official login emails/phones to real official contacts if still on old placeholders
+        # Migrate demo official login emails/phones/names to real official privileged accounts
         migrate_officials = [
-            ("president@fecodas.cd", settings.PRESIDENT_EMAIL, settings.PRESIDENT_PHONE),
-            ("sg@fecodas.cd", settings.SG_EMAIL, settings.SG_PHONE),
-            ("dt@fecodas.cd", settings.TECHNICAL_DIRECTOR_EMAIL, settings.TECHNICAL_DIRECTOR_PHONE),
+            ("president@fecodas.cd", settings.PRESIDENT_EMAIL, settings.PRESIDENT_PHONE, "Guissy", "MUANGA", "Président National FECODAS"),
+            (settings.PRESIDENT_EMAIL, settings.PRESIDENT_EMAIL, settings.PRESIDENT_PHONE, "Guissy", "MUANGA", "Président National FECODAS"),
+            (settings.VICE_PRESIDENT_EMAIL, settings.VICE_PRESIDENT_EMAIL, settings.VICE_PRESIDENT_PHONE, "Théo", "MATETA", "Vice-Président National FECODAS"),
+            ("sg@fecodas.cd", settings.SG_EMAIL, settings.SG_PHONE, "Fiston", "Dimoke", "Secrétaire Général FECODAS"),
+            ("dt@fecodas.cd", settings.TECHNICAL_DIRECTOR_EMAIL, settings.TECHNICAL_DIRECTOR_PHONE, "Khevinne", "Makengo", "Directeur Technique National (DTN)"),
         ]
-        for old_mail, new_mail, new_phone in migrate_officials:
+        for old_mail, new_mail, new_phone, fn, ln, func in migrate_officials:
             u_old = db.query(User).filter(User.email == old_mail).first()
-            if u_old and not db.query(User).filter(User.email == new_mail).first():
-                u_old.email = new_mail
+            if u_old:
+                if old_mail != new_mail and not db.query(User).filter(User.email == new_mail).first():
+                    u_old.email = new_mail
                 u_old.phone = new_phone
+                if u_old.role in ("president", "vice_president"):
+                    u_old.validator_approved = True
+                    u_old.account_status = "active"
+                    u_old.access_mode = "read_write"
                 if u_old.profile:
-                    u_old.profile.email = new_mail
+                    u_old.profile.first_name = fn
+                    u_old.profile.last_name = ln
+                    u_old.profile.federation_function = func
+                    u_old.profile.email = u_old.email
                     u_old.profile.phone_primary = new_phone
                     u_old.profile.whatsapp_number = new_phone
 
-        # Ensure Vice-President account exists on existing DB
+        # Ensure Vice-President privileged account (Théo MATETA) exists on existing DB
         if not db.query(User).filter(User.email == settings.VICE_PRESIDENT_EMAIL).first():
             vp_u = User(
                 email=settings.VICE_PRESIDENT_EMAIL,
@@ -161,8 +171,8 @@ def seed_database(db: Session) -> None:
                 user_id=vp_u.id,
                 profile_category="direction",
                 sub_category="Vice-Président",
-                first_name="Vice-Président",
-                last_name="FECODAS",
+                first_name="Théo",
+                last_name="MATETA",
                 nationality="Congolaise (RDC)",
                 residence_city="Kinshasa",
                 email=settings.VICE_PRESIDENT_EMAIL,
@@ -281,17 +291,17 @@ def seed_database(db: Session) -> None:
         db.flush()
         return u, p
 
-    # Official accounts (incremental matricules starting from President = FCD-MAT-0001)
+    # Privileged Leadership accounts (incremental matricules starting from President = FCD-MAT-0001)
     u_pres, p_pres = make_user(
         settings.PRESIDENT_EMAIL, settings.PRESIDENT_PHONE, "president", "read_write",
-        "direction", "Président", "Président", "FECODAS",
-        function="Président National FECODAS", matricule="FCD-MAT-0001",
+        "direction", "Président", "Guissy", "MUANGA",
+        function="Président National FECODAS (Compte Privilégié)", matricule="FCD-MAT-0001",
         license_status="approved", validator_approved=True
     )
     u_vp, p_vp = make_user(
         settings.VICE_PRESIDENT_EMAIL, settings.VICE_PRESIDENT_PHONE, "vice_president", "read_write",
-        "direction", "Vice-Président", "Vice-Président", "FECODAS",
-        function="Vice-Président National FECODAS", matricule="FCD-MAT-0002",
+        "direction", "Vice-Président", "Théo", "MATETA",
+        function="Vice-Président National FECODAS (Compte Privilégié)", matricule="FCD-MAT-0002",
         license_status="approved", validator_approved=True
     )
     u_sg, p_sg = make_user(
@@ -574,12 +584,12 @@ def seed_database(db: Session) -> None:
 
     db.add(AuditLog(
         actor_user_id=u_pres.id,
-        actor_name="Jean-Marc Kabongo",
+        actor_name="Guissy MUANGA",
         actor_role="president",
         action="SYSTEM_INITIALIZED",
         target_type="system",
         target_id="seed",
-        details="Initialisation de la plateforme FECODAS avec les catégories, clubs, disciplines WDSF et données de démonstration.",
+        details="Initialisation de la plateforme FECODAS (Président Guissy MUANGA & Vice-Président Théo MATETA — comptes privilégiés).",
     ))
 
     db.commit()

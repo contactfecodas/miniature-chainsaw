@@ -159,8 +159,13 @@ def normalize_phone(phone: Optional[str]) -> Optional[str]:
         return None
     if cleaned.startswith("00"):
         cleaned = "+" + cleaned[2:]
-    elif cleaned.startswith("0") and len(cleaned) == 10:
+    elif cleaned.startswith(("06", "07")) and len(cleaned) == 10:
+        # French mobile format 06/07 -> +33...
+        cleaned = "+33" + cleaned[1:]
+    elif cleaned.startswith(("08", "09")) and len(cleaned) == 10:
         # RDC local mobile format 08x/09x -> +243...
+        cleaned = "+243" + cleaned[1:]
+    elif cleaned.startswith("0") and len(cleaned) == 10:
         cleaned = "+243" + cleaned[1:]
     elif not cleaned.startswith("+") and len(cleaned) == 9:
         cleaned = "+243" + cleaned
