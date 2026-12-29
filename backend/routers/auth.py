@@ -59,6 +59,12 @@ def serialize_user_session(user: User, db: Session) -> dict:
             "tresorier", "president", "vice_president",
             "observateur", "staff_medical", "interprete", "juge", "staff_technique",
         ),
+        "can_view_registry": user.role in (
+            "president", "vice_president",
+            "secretaire_general", "secretaire_general_adjoint",
+            "directeur_technique", "directeur_technique_adjoint",
+            "coach_national", "entraineur", "coach_adjoint",
+        ),
         "can_validate_step1": is_write and is_validator_ok and user.role in ("directeur_technique", "directeur_technique_adjoint", "coach_national", "president", "vice_president"),
         "can_validate_step2": is_write and is_validator_ok and user.role in ("president", "vice_president", "secretaire_general"),
         "can_confirm_payment": is_write and is_validator_ok and user.role in ("tresorier", "president", "vice_president", "secretaire_general"),

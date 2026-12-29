@@ -544,3 +544,86 @@ def generate_finance_report_pdf(summary: dict, payments: List, expenses: List) -
 
     doc.build(story)
     return buf.getvalue()
+
+
+def generate_registry_pdf(athletes: List[dict], officiels: List[dict], direction: List[dict]) -> bytes:
+    """Generates the official FECODAS National Registry PDF (3 Books: Athletes, Officials, Direction)."""
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=14 * mm, rightMargin=14 * mm, topMargin=14 * mm, bottomMargin=14 * mm)
+    styles = getSampleStyleSheet()
+    h1 = ParagraphStyle("RegH1", parent=styles["Title"], textColor=NAVY, fontSize=16, spaceAfter=3)
+    h2 = ParagraphStyle("RegH2", parent=styles["Heading2"], textColor=ROYAL, fontSize=12, spaceBefore=10, spaceAfter=5)
+    sub = ParagraphStyle("RegSub", parent=styles["Normal"], textColor=MUTED, fontSize=9, spaceAfter=10)
+    cell = ParagraphStyle("RegCell", parent=styles["Normal"], fontSize=8, leading=10.5)
+
+    story = [
+        Paragraph("FECODAS — REGISTRE NATIONAL OFFICIEL", h1),
+        Paragraph(
+            f"Fédération Congolaise de Danses Sportives (Affiliée WDSF) — Contact : contact.fecodas@gmail.com — Édition du {datetime.now().strftime('%d/%m/%Y à %H:%M')}",
+            sub,
+        ),
+    ]
+
+    def _add_table(title_text, headers, rows, widths):
+        story.append(Paragraph(title_text, h2))
+        if not rows:
+            story.append(Paragraph("<i>Aucune entrée enregistrée dans cette section.</i>", cell))
+            return
+        data = [headers] + [[Paragraph(str(v or "—"), cell) for v in r] for r in rows]
+        tbl = Table(data, colWidths=widths, repeatRows=1)
+        tbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), NAVY),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, 0), 8.5),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, LIGHT_BG]),
+            ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#CBD5E1")),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        story.append(tbl)
+
+    _add_table(
+        f"Livre I — Athlètes & Danseurs ({len(athletes)})",
+        ["N° Licence", "Nom & Prénom", "Surnom", "Ville", "Club", "Disciplines", "Niveau / WDSF", "Statut"],
+        [
+            [
+                a["license_number"] or "En cours", a["full_name"], a["athlete_nickname"] or "—",
+                a["city"], a["club"], ", ".join(a["disciplines"]) or "—",
+                f"{a['level'] or '—'} / {a['wdsf_license_id'] or '—'}", a["license_status"],
+            ]
+            for a in athletes
+        ],
+        [38 * mm, 44 * mm, 28 * mm, 24 * mm, 40 * mm, 42 * mm, 32 * mm, 21 * mm],
+    )
+
+    _add_table(
+        f"Livre II — Officiels (Staff Technique & Médical) ({len(officiels)})",
+        ["Matricule", "Nom & Prénom", "Catégorie", "Fonction", "Rôle", "Habilité", "Contact"],
+        [
+            [
+                o["official_matricule"] or "En attente", o["full_name"], o["category"],
+                o["function"], o["role"] or "—", "Oui" if o["validator_approved"] else "Non",
+                o["email"] or o["phone"] or "—",
+            ]
+            for o in officiels
+        ],
+        [28 * mm, 48 * mm, 32 * mm, 52 * mm, 34 * mm, 18 * mm, 57 * mm],
+    )
+
+    _add_table(
+        f"Livre III — Membres de la Direction ({len(direction)})",
+        ["Matricule", "Nom & Prénom", "Fonction au Bureau", "Rôle", "Ville", "Contact Officiel"],
+        [
+            [
+                d["official_matricule"] or "—", d["full_name"], d["function"],
+                d["role"] or "—", d["city"], f"{d['email'] or '—'} / {d['phone'] or '—'}",
+            ]
+            for d in direction
+        ],
+        [28 * mm, 48 * mm, 64 * mm, 34 * mm, 28 * mm, 67 * mm],
+    )
+
+    doc.build(story)
+    return buf.getvalue()

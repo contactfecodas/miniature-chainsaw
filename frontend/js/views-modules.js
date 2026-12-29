@@ -737,6 +737,190 @@ window.ViewsModules = {
   },
 
   // ---------------------------------------------------------------------------
+  // 2B. REGISTRE OFFICIEL FECODAS (3 Livres : Athlètes, Officiels, Direction)
+  // ---------------------------------------------------------------------------
+  async renderRegistry(container) {
+    container.innerHTML = `<div class="card">Chargement du Registre Officiel FECODAS...</div>`;
+    try {
+      const [catalog, reg] = await Promise.all([
+        API.request('/api/members/catalog'),
+        API.request('/api/registry')
+      ]);
+
+      let activeBook = 'athletes'; // athletes | officiels | direction
+
+      container.innerHTML = `
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">📖 Registre Officiel FECODAS</div>
+              <div class="card-subtitle">Registre national des Athlètes / Danseurs, Officiels (Technique &amp; Médical) et Membres de la Direction</div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <a class="btn btn-primary btn-sm" id="btn-reg-pdf" href="${API.downloadUrl('/api/registry/export/pdf')}" target="_blank">📄 Registre PDF Officiel</a>
+              <a class="btn btn-success btn-sm" id="btn-reg-xlsx" href="${API.downloadUrl('/api/registry/export/excel')}" target="_blank">📊 Registre Excel (.xlsx)</a>
+            </div>
+          </div>
+
+          <div class="grid-4" style="margin-bottom:16px;">
+            <div class="kpi-card">
+              <div class="kpi-label">Total Registre</div>
+              <div class="kpi-value">${reg.summary.total}</div>
+              <div class="kpi-sub">Périmètre autorisé (${esc(t('role_' + reg.viewer_role))})</div>
+            </div>
+            <div class="kpi-card green">
+              <div class="kpi-label">Livre I : Athlètes</div>
+              <div class="kpi-value">${reg.summary.athletes_count}</div>
+              <div class="kpi-sub">${reg.summary.active_licenses} licence(s) active(s)</div>
+            </div>
+            <div class="kpi-card gold">
+              <div class="kpi-label">Livre II : Officiels</div>
+              <div class="kpi-value">${reg.summary.officiels_count}</div>
+              <div class="kpi-sub">Staff Technique &amp; Médical</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Livre III : Direction</div>
+              <div class="kpi-value">${reg.summary.direction_count}</div>
+              <div class="kpi-sub">Membres du Bureau Exécutif</div>
+            </div>
+          </div>
+
+          <div class="tabs" id="reg-book-tabs">
+            <button class="tab-btn active" data-book="athletes">🏅 Livre I — Athlètes &amp; Danseurs (${reg.summary.athletes_count})</button>
+            <button class="tab-btn" data-book="officiels">🎓 Livre II — Officiels (${reg.summary.officiels_count})</button>
+            <button class="tab-btn" data-book="direction">🏛️ Livre III — Direction (${reg.summary.direction_count})</button>
+          </div>
+
+          <div class="grid-4" style="margin-bottom:14px;">
+            <select class="form-control" id="reg-disc">
+              <option value="">Discipline : Toutes</option>
+              ${catalog.disciplines.map((d) => `<option value="${d.id}">${esc(d.name)}</option>`).join('')}
+            </select>
+            <select class="form-control" id="reg-club">
+              <option value="">Club : Tous</option>
+              ${catalog.clubs.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}
+            </select>
+            <select class="form-control" id="reg-status">
+              <option value="">Statut Licence : Tous</option>
+              <option value="approved">Active / Validée</option>
+              <option value="awaiting_payment">En attente paiement</option>
+              <option value="pending_step1">Étape 1 (DT/Coach)</option>
+              <option value="pending_step2">Étape 2 (Prés/VP/SG)</option>
+              <option value="none">Sans licence</option>
+            </select>
+            <input class="form-control" id="reg-search" placeholder="Nom, surnom, FCD/..., FCD-MAT-..., ville..." />
+          </div>
+
+          <div id="reg-table-area"></div>
+        </div>
+      `;
+
+      const refreshBook = async () => {
+        const disc = document.getElementById('reg-disc').value;
+        const club = document.getElementById('reg-club').value;
+        const st = document.getElementById('reg-status').value;
+        const q = document.getElementById('reg-search').value.trim();
+
+        const qs = new URLSearchParams();
+        qs.set('section', activeBook);
+        if (disc) qs.set('discipline_id', disc);
+        if (club) qs.set('club_id', club);
+        if (st) qs.set('license_status', st);
+        if (q) qs.set('q', q);
+
+        document.getElementById('btn-reg-pdf').href = API.downloadUrl(`/api/registry/export/pdf?${qs.toString()}`);
+        document.getElementById('btn-reg-xlsx').href = API.downloadUrl(`/api/registry/export/excel?${qs.toString()}`);
+
+        const data = await API.request(`/api/registry?${qs.toString()}`);
+        const rows = data.books[activeBook] || [];
+        const area = document.getElementById('reg-table-area');
+
+        if (activeBook === 'athletes') {
+          area.innerHTML = `
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th>N° Licence</th><th>Athlète &amp; Surnom</th><th>Club &amp; Ville</th><th>Disciplines</th><th>Niveau / WDSF</th><th>Statut</th><th>Dossier</th></tr></thead>
+                <tbody>
+                  ${rows.map((a) => `
+                    <tr>
+                      <td><b>${esc(a.license_number || 'En cours')}</b></td>
+                      <td><b>${esc(a.full_name)}</b> ${a.athlete_nickname ? `<span class="badge badge-gold">« ${esc(a.athlete_nickname)} »</span>` : ''}</td>
+                      <td>${esc(a.club)}<br/><span style="font-size:0.75rem;color:var(--muted);">${esc(a.city)}</span></td>
+                      <td>${a.disciplines.map((d) => `<span class="badge badge-blue" style="margin:1px;">${esc(d)}</span>`).join('') || '—'}</td>
+                      <td>${esc(a.level || '—')}<br/><span style="font-size:0.75rem;color:var(--muted);">${esc(a.wdsf_license_id || '—')}</span></td>
+                      <td>${statusBadge(a.license_status)}</td>
+                      <td><button class="btn btn-outline btn-sm" onclick="ViewsModules.openMemberDossierModal(${a.profile_id})">👁️ Fiche</button></td>
+                    </tr>
+                  `).join('') || '<tr><td colspan="7" class="card-subtitle">Aucun athlète enregistré pour ce filtre.</td></tr>'}
+                </tbody>
+              </table>
+            </div>
+          `;
+        } else if (activeBook === 'officiels') {
+          area.innerHTML = `
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th>N° Matricule</th><th>Officiel</th><th>Catégorie &amp; Fonction</th><th>Rôle</th><th>Habilitation</th><th>Contact</th><th>Dossier</th></tr></thead>
+                <tbody>
+                  ${rows.map((o) => `
+                    <tr>
+                      <td><b style="color:var(--royal);">${esc(o.official_matricule || 'En attente')}</b></td>
+                      <td><b>${esc(o.full_name)}</b></td>
+                      <td><span class="badge badge-navy">${esc(t('cat_' + o.category))}</span><br/><span style="font-size:0.76rem;">${esc(o.function)}</span></td>
+                      <td><span class="badge badge-gray">${esc(t('role_' + o.role))}</span></td>
+                      <td><span class="badge ${o.validator_approved ? 'badge-green' : 'badge-red'}">${o.validator_approved ? '✓ Habilité' : '⏳ En attente'}</span></td>
+                      <td style="font-size:0.78rem;">${esc(o.email || '—')}<br/>${esc(o.phone || '—')}</td>
+                      <td><button class="btn btn-outline btn-sm" onclick="ViewsModules.openMemberDossierModal(${o.profile_id})">👁️ Fiche</button></td>
+                    </tr>
+                  `).join('') || '<tr><td colspan="7" class="card-subtitle">Aucun officiel enregistré dans votre périmètre.</td></tr>'}
+                </tbody>
+              </table>
+            </div>
+          `;
+        } else {
+          area.innerHTML = `
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th>N° Matricule</th><th>Membre de la Direction</th><th>Fonction Bureau Exécutif</th><th>Rôle</th><th>Ville</th><th>Contact Officiel</th><th>Dossier</th></tr></thead>
+                <tbody>
+                  ${rows.map((d) => `
+                    <tr>
+                      <td><b style="color:var(--navy);">${esc(d.official_matricule || '—')}</b></td>
+                      <td><b>${esc(d.full_name)}</b></td>
+                      <td>${esc(d.function)}</td>
+                      <td><span class="badge badge-gold">${esc(t('role_' + d.role))}</span></td>
+                      <td>${esc(d.city)}</td>
+                      <td style="font-size:0.78rem;">${esc(d.email || '—')}<br/>${esc(d.phone || '—')}</td>
+                      <td><button class="btn btn-outline btn-sm" onclick="ViewsModules.openMemberDossierModal(${d.profile_id})">👁️ Fiche</button></td>
+                    </tr>
+                  `).join('') || '<tr><td colspan="7" class="card-subtitle">Aucun membre de la direction visible dans votre périmètre.</td></tr>'}
+                </tbody>
+              </table>
+            </div>
+          `;
+        }
+      };
+
+      container.querySelectorAll('#reg-book-tabs .tab-btn').forEach((btn) => {
+        btn.onclick = () => {
+          container.querySelectorAll('#reg-book-tabs .tab-btn').forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          activeBook = btn.dataset.book;
+          refreshBook();
+        };
+      });
+
+      document.getElementById('reg-disc').onchange = refreshBook;
+      document.getElementById('reg-club').onchange = refreshBook;
+      document.getElementById('reg-status').onchange = refreshBook;
+      document.getElementById('reg-search').oninput = refreshBook;
+      refreshBook();
+    } catch (err) {
+      container.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`;
+    }
+  },
+
+  // ---------------------------------------------------------------------------
   // 3. INTERACTIVE FILTERABLE MEMBERS FILE & RBAC (On-demand consultation by category/discipline)
   // ---------------------------------------------------------------------------
   async renderMembers(container) {

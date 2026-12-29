@@ -81,6 +81,7 @@ async function renderApp() {
     { id: 'licenses', icon: '🏅', label: t('nav_licenses'), show: true },
     { id: 'events', icon: '📅', label: t('nav_events'), show: true },
     { id: 'finance', icon: '💳', label: t('nav_finance'), show: true },
+    { id: 'registry', icon: '📖', label: t('nav_registry'), show: permissions.can_view_registry },
     { id: 'members', icon: '👥', label: t('nav_members'), show: permissions.can_view_members },
     { id: 'messaging', icon: '💬', label: t('nav_messaging'), show: true },
     { id: 'admin', icon: '⚙️', label: t('nav_admin'), show: permissions.can_view_audit || permissions.can_admin }
@@ -170,6 +171,7 @@ async function renderApp() {
     case 'licenses': return ViewsCore.renderLicenses(content);
     case 'events': return ViewsModules.renderEvents(content, false);
     case 'finance': return ViewsModules.renderFinance(content);
+    case 'registry': return ViewsModules.renderRegistry(content);
     case 'members': return ViewsModules.renderMembers(content);
     case 'messaging': return ViewsModules.renderMessaging(content);
     case 'admin': return ViewsModules.renderAdmin(content);

@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 
 from backend.config import BASE_DIR, UPLOADS_DIR, settings
 from backend.database import Base, SessionLocal, engine, run_lightweight_migrations
-from backend.routers import admin, auth, events, finance, licenses, members, messaging
+from backend.routers import admin, auth, events, finance, licenses, members, messaging, registry
 from backend.seed import seed_database
 
 
@@ -46,6 +46,7 @@ app.include_router(licenses.router)
 app.include_router(events.router)
 app.include_router(finance.router)
 app.include_router(messaging.router)
+app.include_router(registry.router)
 app.include_router(admin.router)
 
 # Serve uploaded non-sensitive public files (profile photos & payment proofs)
