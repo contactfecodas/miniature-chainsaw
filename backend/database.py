@@ -40,6 +40,7 @@ def run_lightweight_migrations():
     if not is_sqlite:
         return
     migrations = [
+        ("users", "must_change_password", "BOOLEAN NOT NULL DEFAULT 0"),
         ("users", "requested_role", "VARCHAR(40)"),
         ("users", "account_status", "VARCHAR(20) NOT NULL DEFAULT 'active'"),
         ("users", "validator_approved", "BOOLEAN NOT NULL DEFAULT 0"),

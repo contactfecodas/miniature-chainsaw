@@ -12,6 +12,9 @@ from backend.models import AuditLog, MemberProfile, User
 from backend.schemas import (
     GoogleAuthRequest,
     LoginRequest,
+    PasswordChangeRequest,
+    PasswordSetupConfirm,
+    PasswordSetupRequest,
     PhoneOtpRequest,
     PhoneOtpVerify,
     RegisterRequest,
@@ -79,6 +82,7 @@ def serialize_user_session(user: User, db: Session) -> dict:
             "role": user.role,
             "requested_role": user.requested_role,
             "account_status": user.account_status,
+            "must_change_password": bool(user.must_change_password),
             "access_mode": user.access_mode,
             "validator_approved": is_validator_ok,
             "preferred_language": user.preferred_language,
@@ -404,3 +408,118 @@ def verify_phone_otp(payload: PhoneOtpVerify, db: Session = Depends(get_db)):
 @router.get("/me")
 def get_me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     return serialize_user_session(user, db)
+
+
+def _find_user_by_identifier(db: Session, identifier: str) -> User:
+    ident = identifier.strip()
+    user = None
+    if "@" in ident:
+        user = db.query(User).filter(User.email == normalize_email(ident)).first()
+    else:
+        norm = normalize_phone(ident)
+        user = db.query(User).filter(User.phone == norm).first()
+        if not user:
+            user = db.query(User).filter(User.phone == ident).first()
+    return user
+
+
+@router.post("/setup-password/request")
+def request_password_setup_code(payload: PasswordSetupRequest, db: Session = Depends(get_db)):
+    """Allows President, Vice-President, or any official/member to receive a code on Email + WhatsApp to create their own personal password."""
+    user = _find_user_by_identifier(db, payload.identifier)
+    if not user or not user.is_active:
+        raise HTTPException(status_code=404, detail="Aucun compte actif trouvé pour cet email ou numéro de téléphone.")
+
+    code = f"{secrets.randbelow(900000) + 100000}"
+    key = f"pwsetup:{user.id}"
+    _PHONE_OTPS[key] = (code, datetime.now(timezone.utc) + timedelta(minutes=15))
+
+    full_name = f"{user.profile.first_name} {user.profile.last_name}".strip() if user.profile else (user.email or user.phone)
+    msg = (
+        f"Bonjour {full_name},\n\n"
+        f"Votre code d'activation FECODAS pour créer votre mot de passe personnel est : {code} (valide 15 minutes)."
+    )
+    wa_link = None
+    if user.email:
+        send_email_notification(db, user.email, "[FECODAS] Code pour créer votre mot de passe personnel", msg, recipient_name=full_name, related_entity=f"pw_setup:{user.id}")
+    if user.phone:
+        wa_log = send_whatsapp_notification(db, user.phone, msg, recipient_name=full_name, subject="Code mot de passe FECODAS", related_entity=f"pw_setup:{user.id}")
+        if wa_log:
+            wa_link = wa_log.whatsapp_link
+    db.commit()
+
+    resp = {
+        "message": "Code d'activation envoyé sur votre Email et/ou WhatsApp.",
+        "account_name": full_name,
+        "role": user.role,
+        "whatsapp_link": wa_link,
+    }
+    if not settings.SMTP_HOST and not settings.WHATSAPP_API_TOKEN:
+        resp["demo_code"] = code
+    return resp
+
+
+@router.post("/setup-password/confirm")
+def confirm_password_setup(payload: PasswordSetupConfirm, request: Request, db: Session = Depends(get_db)):
+    """Validates the activation code and saves the user's own private password, then logs them into their personal workspace."""
+    user = _find_user_by_identifier(db, payload.identifier)
+    if not user or not user.is_active:
+        raise HTTPException(status_code=404, detail="Compte introuvable ou désactivé.")
+
+    entry = _PHONE_OTPS.get(f"pwsetup:{user.id}")
+    if not entry:
+        raise HTTPException(status_code=400, detail="Aucun code actif. Veuillez d'abord demander un code.")
+    code, expires_at = entry
+    if datetime.now(timezone.utc) > expires_at or payload.code.strip() != code:
+        raise HTTPException(status_code=401, detail="Code invalide ou expiré.")
+
+    _PHONE_OTPS.pop(f"pwsetup:{user.id}", None)
+    user.password_hash = hash_password(payload.new_password)
+    user.must_change_password = False
+    user.last_login_at = datetime.now(timezone.utc)
+
+    actor_name = f"{user.profile.first_name} {user.profile.last_name}".strip() if user.profile else (user.email or user.phone)
+    db.add(AuditLog(
+        actor_user_id=user.id,
+        actor_name=actor_name,
+        actor_role=user.role,
+        action="PERSONAL_PASSWORD_CREATED",
+        target_type="user",
+        target_id=str(user.id),
+        details=f"Création du mot de passe personnel par {actor_name} ({user.role}).",
+        ip_address=request.client.host if request.client else None,
+    ))
+    db.commit()
+    db.refresh(user)
+
+    token = create_access_token(user.id, user.role, user.access_mode)
+    return {"access_token": token, "token_type": "bearer", **serialize_user_session(user, db)}
+
+
+@router.post("/change-password")
+def change_my_password(
+    payload: PasswordChangeRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Allows any signed-in user (especially President & Vice-President on first login) to set/change their own private password."""
+    if not user.must_change_password and user.password_hash:
+        if not payload.current_password or not verify_password(payload.current_password, user.password_hash):
+            raise HTTPException(status_code=401, detail="Mot de passe actuel incorrect.")
+
+    user.password_hash = hash_password(payload.new_password)
+    user.must_change_password = False
+    actor_name = f"{user.profile.first_name} {user.profile.last_name}".strip() if user.profile else (user.email or user.phone)
+    db.add(AuditLog(
+        actor_user_id=user.id,
+        actor_name=actor_name,
+        actor_role=user.role,
+        action="PASSWORD_CHANGED",
+        target_type="user",
+        target_id=str(user.id),
+        details=f"Mot de passe personnel mis à jour par {actor_name} ({user.role}).",
+        ip_address=request.client.host if request.client else None,
+    ))
+    db.commit()
+    return {"message": "Votre mot de passe personnel a été enregistré avec succès.", "must_change_password": False}

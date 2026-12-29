@@ -45,6 +45,21 @@ class PhoneOtpVerify(BaseModel):
     code: str = Field(..., min_length=4)
 
 
+class PasswordChangeRequest(BaseModel):
+    current_password: Optional[str] = None
+    new_password: str = Field(..., min_length=8)
+
+
+class PasswordSetupRequest(BaseModel):
+    identifier: str = Field(..., min_length=3, description="Email ou numéro de téléphone")
+
+
+class PasswordSetupConfirm(BaseModel):
+    identifier: str = Field(..., min_length=3)
+    code: str = Field(..., min_length=4)
+    new_password: str = Field(..., min_length=8)
+
+
 # ------------------------------------------------------------------------------
 # Profile & Members Schemas
 # ------------------------------------------------------------------------------

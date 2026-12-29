@@ -66,6 +66,7 @@ class User(Base):
     phone = Column(String(40), unique=True, index=True, nullable=True)
     google_sub = Column(String(180), unique=True, index=True, nullable=True)
     password_hash = Column(String(255), nullable=True)
+    must_change_password = Column(Boolean, default=False, nullable=False)
 
     # RBAC role:
     # danseur | entraineur | directeur_technique | secretaire_general | tresorier | president | vice_president | observateur

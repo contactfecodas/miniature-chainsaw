@@ -16,7 +16,8 @@ window.ViewsCore = {
 
           <div class="tabs" id="auth-tabs">
             <button class="tab-btn active" data-tab="login">Connexion</button>
-            <button class="tab-btn" data-tab="phone_otp">Code Tél / WA</button>
+            <button class="tab-btn" data-tab="setup_pw">Créer MDP</button>
+            <button class="tab-btn" data-tab="phone_otp">Code Tél</button>
             <button class="tab-btn" data-tab="register">Inscription</button>
           </div>
 
@@ -41,6 +42,34 @@ window.ViewsCore = {
               <span>Continuer avec Google</span>
             </button>
             <div id="google-status-hint" style="text-align:center;font-size:0.74rem;color:var(--muted);margin-top:6px;"></div>
+          </div>
+
+          <div id="auth-panel-setup_pw" class="hidden">
+            <div class="alert">
+              <b>Première connexion (Président Guissy MUANGA, Vice-Président Théo MATETA, SG, DT…) :</b><br/>
+              Entrez votre email ou votre numéro pour recevoir un code et <b>créer votre propre mot de passe personnel</b>.
+            </div>
+            <div class="form-group">
+              <label class="form-label">Votre Email ou Téléphone officiel *</label>
+              <input class="form-control" id="pwsetup-id" placeholder="ex: spdservs@gmail.com, 07 53 28 42 03, tmateta.feco@gmail.com, 0628094966" />
+            </div>
+            <button class="btn btn-royal btn-block" id="btn-pwsetup-req" type="button">Recevoir mon code d'activation</button>
+            <div id="pwsetup-step2" class="hidden" style="margin-top:14px;">
+              <div id="pwsetup-hint" class="alert alert-success hidden"></div>
+              <div class="form-group">
+                <label class="form-label">Code d'activation à 6 chiffres *</label>
+                <input class="form-control" id="pwsetup-code" placeholder="123456" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Choisissez votre mot de passe personnel (min. 8 caractères) *</label>
+                <input class="form-control" type="password" id="pwsetup-new1" minlength="8" placeholder="••••••••" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Confirmez votre mot de passe *</label>
+                <input class="form-control" type="password" id="pwsetup-new2" minlength="8" placeholder="••••••••" />
+              </div>
+              <button class="btn btn-primary btn-block" id="btn-pwsetup-confirm" type="button">Enregistrer mon mot de passe &amp; Entrer</button>
+            </div>
           </div>
 
           <div id="auth-panel-phone_otp" class="hidden">
@@ -120,25 +149,13 @@ window.ViewsCore = {
             </button>
           </div>
 
-          <details style="margin-top:18px;border-top:1px solid var(--border);padding-top:12px;">
-            <summary style="cursor:pointer;font-size:0.82rem;font-weight:700;color:var(--navy);">
-              Comptes de test rapide (mot de passe : Fecodas2026!)
-            </summary>
-            <div class="demo-grid" id="demo-accounts-grid">
-              <button class="demo-pill" data-id="spdservs@gmail.com"><b>★ Président — Guissy MUANGA</b>07 53 28 42 03 • Privilégié</button>
-              <button class="demo-pill" data-id="tmateta.feco@gmail.com"><b>★ Vice-Président — Théo MATETA</b>06 28 09 49 66 • Privilégié</button>
-              <button class="demo-pill" data-id="fistondimoke@gmail.com"><b>Secrétaire Général — Fiston Dimoke</b>fistondimoke@gmail.com</button>
-              <button class="demo-pill" data-id="khevinnemakengo52@gmail.com"><b>Directeur Technique — Khevinne Makengo</b>khevinnemakengo52@gmail.com</button>
-              <button class="demo-pill" data-id="coach.national@fecodas.cd"><b>Coach National</b>Étape 1 Athlètes</button>
-              <button class="demo-pill" data-id="tresorier@fecodas.cd"><b>Trésorier Général</b>Paiements &amp; Licences</button>
-              <button class="demo-pill" data-id="observateur@fecodas.cd"><b>Observateur (Lecture seule)</b>Consultation uniquement</button>
-              <button class="demo-pill" data-id="test@fecodas.cd"><b>Danseur Test — Alex Mbombo</b>test@fecodas.cd (Test2026!)</button>
-            </div>
-          </details>
+          <div style="margin-top:16px;border-top:1px solid var(--border);padding-top:12px;font-size:0.78rem;color:var(--muted);text-align:center;">
+            Nouveau membre (Danseur, DT, SG, Coach, Juge, Staff Médical, Trésorier…) ?<br/>
+            Utilisez l'onglet <b>Inscription</b> pour créer votre compte avec votre propre mot de passe.
+          </div>
 
-          <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:14px;font-size:0.78rem;">
+          <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:12px;font-size:0.78rem;">
             <a href="#/public-calendar" style="color:var(--royal);font-weight:700;">Calendrier Public</a>
-            <a href="#/verify/FCD-MAT-0001" style="color:var(--royal);font-weight:700;">Vérifier carte / licence (QR)</a>
             <a href="https://www.worlddancesport.org/" target="_blank" rel="noopener" style="color:var(--navy);font-weight:700;">🌐 Infos WDSF</a>
             <a href="https://www.worlddancesport.org/Calendar/Competition" target="_blank" rel="noopener" style="color:var(--navy);font-weight:700;">🗓️ Calendrier WDSF</a>
           </div>
@@ -155,7 +172,7 @@ window.ViewsCore = {
         root.querySelectorAll('#auth-tabs .tab-btn').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
         const tab = btn.dataset.tab;
-        ['login', 'phone_otp', 'register'].forEach((id) => {
+        ['login', 'setup_pw', 'phone_otp', 'register'].forEach((id) => {
           document.getElementById(`auth-panel-${id}`).classList.toggle('hidden', id !== tab);
         });
       };
@@ -365,24 +382,47 @@ window.ViewsCore = {
       }
     };
 
-    // Quick Demo Login pills
-    root.querySelectorAll('.demo-pill').forEach((btn) => {
-      btn.onclick = async () => {
-        try {
-          const pw = btn.dataset.id === 'test@fecodas.cd' ? 'Test2026!' : 'Fecodas2026!';
-          const res = await API.request('/api/auth/login', {
-            method: 'POST',
-            body: JSON.stringify({ identifier: btn.dataset.id, password: pw })
-          });
-          API.setToken(res.access_token);
-          window.AppState.session = res;
-          showToast(`Connecté en tant que ${res.profile?.first_name || res.user.role}`, 'success');
-          window.navigate('dashboard');
-        } catch (err) {
-          showToast(err.message, 'error');
-        }
-      };
-    });
+    // Personal password setup flow (for President Guissy MUANGA, VP Théo MATETA, SG, DT...)
+    document.getElementById('btn-pwsetup-req').onclick = async () => {
+      const ident = document.getElementById('pwsetup-id').value.trim();
+      if (!ident) return showToast('Entrez votre email ou votre numéro de téléphone.', 'error');
+      try {
+        const res = await API.request('/api/auth/setup-password/request', {
+          method: 'POST',
+          body: JSON.stringify({ identifier: ident })
+        });
+        document.getElementById('pwsetup-step2').classList.remove('hidden');
+        const hint = document.getElementById('pwsetup-hint');
+        hint.classList.remove('hidden');
+        hint.innerHTML = `Compte identifié : <b>${esc(res.account_name)}</b> (${esc(t('role_' + res.role))})`
+          + (res.demo_code ? `<br/>Code d'activation (mode local) : <b>${esc(res.demo_code)}</b>` : '')
+          + (res.whatsapp_link ? ` • <a href="${esc(res.whatsapp_link)}" target="_blank">Ouvrir WhatsApp</a>` : '');
+        if (res.demo_code) document.getElementById('pwsetup-code').value = res.demo_code;
+        showToast(res.message, 'success');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    };
+    document.getElementById('btn-pwsetup-confirm').onclick = async () => {
+      const ident = document.getElementById('pwsetup-id').value.trim();
+      const code = document.getElementById('pwsetup-code').value.trim();
+      const pw1 = document.getElementById('pwsetup-new1').value;
+      const pw2 = document.getElementById('pwsetup-new2').value;
+      if (pw1.length < 8) return showToast('Le mot de passe doit contenir au moins 8 caractères.', 'error');
+      if (pw1 !== pw2) return showToast('Les deux mots de passe ne correspondent pas.', 'error');
+      try {
+        const res = await API.request('/api/auth/setup-password/confirm', {
+          method: 'POST',
+          body: JSON.stringify({ identifier: ident, code, new_password: pw1 })
+        });
+        API.setToken(res.access_token);
+        window.AppState.session = res;
+        showToast(`Bienvenue ${res.profile?.first_name || ''} ! Votre mot de passe personnel est actif.`, 'success');
+        window.navigate('dashboard');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    };
   },
 
   // ---------------------------------------------------------------------------
@@ -401,7 +441,29 @@ window.ViewsCore = {
       const myOwnApproved = myApps.find((a) => a.profile_id === profile.id && a.status === 'approved');
       const isOfficial = user.role !== 'danseur';
 
+      const isPrivilegedLead = ['president', 'vice_president'].includes(user.role);
+
       container.innerHTML = `
+        ${isPrivilegedLead ? `
+          <div class="card" style="background:linear-gradient(135deg, var(--navy-dark) 0%, var(--navy) 100%);color:#FFF;border:1.5px solid var(--gold);">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+              <div>
+                <div style="font-size:0.75rem;color:#FDE68A;font-weight:800;letter-spacing:0.6px;">★ ESPACE PRIVILÉGIÉ PERSONNEL — ${user.role === 'president' ? 'PRÉSIDENCE FECODAS' : 'VICE-PRÉSIDENCE FECODAS'}</div>
+                <div style="font-size:1.25rem;font-weight:800;margin-top:2px;">${esc(profile.first_name)} ${esc(profile.last_name)} ${profile.official_matricule ? '• ' + esc(profile.official_matricule) : ''}</div>
+                <div style="font-size:0.8rem;color:#CBD5E1;margin-top:2px;">Privilèges complets : validation inscriptions &amp; comptes officiels, validation licences, paiements, compétitions et gestion RBAC.</div>
+              </div>
+              <button class="btn btn-gold btn-sm" onclick="ViewsCore.openChangePasswordModal()">🔐 Mon mot de passe</button>
+            </div>
+          </div>
+        ` : ''}
+
+        ${user.must_change_password ? `
+          <div class="alert alert-danger" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+            <span>🔐 <b>Sécurité (1ère connexion) :</b> vous utilisez encore le mot de passe temporaire. Veuillez créer votre propre mot de passe personnel privé.</span>
+            <button class="btn btn-danger btn-sm" onclick="ViewsCore.openChangePasswordModal()">Créer mon mot de passe maintenant</button>
+          </div>
+        ` : ''}
+
         ${!permissions.can_write ? `<div class="alert alert-warn">🔒 <b>${esc(t('read_only_badge'))}</b> : ${esc(t('read_only_notice'))}</div>` : ''}
         ${user.account_status === 'pending_approval'
           ? `<div class="alert alert-danger">⏳ <b>Compte officiel (${esc(user.requested_role || 'Officiel')}) en attente de validation :</b> le Président ou le Vice-Président a été alerté par Email et WhatsApp. Dès validation, vous recevrez une confirmation et vos droits seront activés.</div>` : ''}
@@ -813,7 +875,8 @@ window.ViewsCore = {
             </div>
 
             ${permissions.can_write ? `
-              <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:8px;">
+              <div style="display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap;margin-top:8px;">
+                <button class="btn btn-outline" type="button" onclick="ViewsCore.openChangePasswordModal()">🔐 Modifier mon mot de passe personnel</button>
                 <button class="btn btn-primary" type="submit">Enregistrer mon dossier complet</button>
               </div>
             ` : ''}
@@ -922,6 +985,58 @@ window.ViewsCore = {
     } catch (err) {
       container.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`;
     }
+  },
+
+  openChangePasswordModal() {
+    const mustChange = !!window.AppState.session?.user?.must_change_password;
+    openModal(`
+      <div class="card-header">
+        <div>
+          <div class="card-title">🔐 ${mustChange ? 'Créer votre mot de passe personnel' : 'Modifier mon mot de passe personnel'}</div>
+          <div class="card-subtitle">Compte : ${esc(window.AppState.session?.profile?.first_name || '')} ${esc(window.AppState.session?.profile?.last_name || '')}</div>
+        </div>
+        <button class="btn btn-outline btn-sm" onclick="closeModal()">✕</button>
+      </div>
+      <form id="change-pw-form">
+        ${!mustChange ? `
+          <div class="form-group">
+            <label class="form-label">Mot de passe actuel *</label>
+            <input class="form-control" type="password" name="current_password" required />
+          </div>
+        ` : `<div class="alert">Choisissez votre propre mot de passe secret (au moins 8 caractères). Il remplacera le mot de passe temporaire.</div>`}
+        <div class="form-group">
+          <label class="form-label">Nouveau mot de passe personnel (min. 8 caractères) *</label>
+          <input class="form-control" type="password" name="new_password" minlength="8" required />
+        </div>
+        <div class="form-group">
+          <label class="form-label">Confirmez le nouveau mot de passe *</label>
+          <input class="form-control" type="password" name="confirm_password" minlength="8" required />
+        </div>
+        <button class="btn btn-primary btn-block" type="submit">Enregistrer mon mot de passe personnel</button>
+      </form>
+    `);
+    document.getElementById('change-pw-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const pw1 = fd.get('new_password');
+      const pw2 = fd.get('confirm_password');
+      if (pw1 !== pw2) return showToast('Les deux mots de passe ne correspondent pas.', 'error');
+      try {
+        await API.request('/api/auth/change-password', {
+          method: 'POST',
+          body: JSON.stringify({
+            current_password: fd.get('current_password') || null,
+            new_password: pw1
+          })
+        });
+        closeModal();
+        await window.refreshSession();
+        showToast('Mot de passe personnel enregistré ! Votre compte est sécurisé.', 'success');
+        window.renderApp();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    };
   },
 
   // ---------------------------------------------------------------------------
