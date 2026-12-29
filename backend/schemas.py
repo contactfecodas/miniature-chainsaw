@@ -12,8 +12,9 @@ class RegisterRequest(BaseModel):
     password: str = Field(..., min_length=6)
     first_name: str = Field(..., min_length=1)
     last_name: str = Field(..., min_length=1)
-    profile_category: str = Field(default="danseur")  # danseur | staff_technique | direction
+    profile_category: str = Field(default="danseur")  # danseur | staff_technique | staff_medical | direction
     sub_category: Optional[str] = None
+    requested_role: Optional[str] = None  # For official registrations awaiting President/VP approval
     preferred_language: str = Field(default="fr")
 
     @model_validator(mode="after")
@@ -98,6 +99,8 @@ class UserRoleUpdateRequest(BaseModel):
 
 class ValidatorApprovalRequest(BaseModel):
     approved: bool = True
+    role: Optional[str] = None
+    access_mode: Optional[str] = "read_write"
     comment: Optional[str] = None
 
 
@@ -217,6 +220,8 @@ class FederationSettingsUpdateRequest(BaseModel):
     federation_email: Optional[str] = None
     president_email: Optional[str] = None
     president_phone: Optional[str] = None
+    vice_president_email: Optional[str] = None
+    vice_president_phone: Optional[str] = None
     technical_director_email: Optional[str] = None
     technical_director_phone: Optional[str] = None
     sg_email: Optional[str] = None

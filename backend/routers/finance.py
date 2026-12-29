@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from backend.config import GENERATED_PDFS_DIR, settings
 from backend.database import get_db
-from backend.models import AuditLog, Expense, MemberProfile, Payment, User
+from backend.models import AuditLog, Expense, LicenseApplication, MemberProfile, Payment, User
 from backend.schemas import ExpenseCreateRequest, PaymentCreateRequest, PaymentValidationRequest
 from backend.security import get_current_user, normalize_phone, require_roles, require_write_access
 from backend.seed import get_setting
@@ -20,6 +20,36 @@ from backend.services.pdf_generator import generate_finance_report_pdf, generate
 from backend.services.storage import save_compressed_image
 
 router = APIRouter(prefix="/api/finance", tags=["Paiements & Comptabilité"])
+
+
+def _auto_issue_awaiting_license(db: Session, payment: Payment, actor: User, ip: Optional[str] = None):
+    """When a 'licence' payment is confirmed, automatically issue any awaiting_payment license for that dancer."""
+    if payment.payment_type != "licence" or payment.status != "confirmed":
+        return None
+    app = (
+        db.query(LicenseApplication)
+        .options(
+            joinedload(LicenseApplication.profile).joinedload(MemberProfile.disciplines),
+            joinedload(LicenseApplication.profile).joinedload(MemberProfile.club),
+            joinedload(LicenseApplication.profile).joinedload(MemberProfile.user),
+        )
+        .filter(
+            LicenseApplication.profile_id == payment.profile_id,
+            LicenseApplication.status == "awaiting_payment",
+        )
+        .order_by(LicenseApplication.submitted_at.desc())
+        .first()
+    )
+    if not app:
+        return None
+    from backend.routers.licenses import issue_license_after_payment
+    actor_name = f"{actor.profile.first_name} {actor.profile.last_name}".strip() if actor.profile else actor.role
+    return issue_license_after_payment(
+        db, app, actor.id, actor_name, actor.role,
+        payment_id=payment.id,
+        comment=f"Paiement {payment.receipt_number} ({payment.method}) confirmé.",
+        ip=ip,
+    )
 
 
 def _next_receipt_number(db: Session) -> str:
@@ -182,9 +212,13 @@ def create_payment(
         details=f"Paiement {p.receipt_number} ({p.amount} {p.currency}, {p.method}, statut={p.status}).",
         ip_address=request.client.host if request.client else None,
     ))
+    issued_app = _auto_issue_awaiting_license(db, p, user, ip=request.client.host if request.client else None)
     db.commit()
     db.refresh(p)
-    return serialize_payment(p)
+    res = serialize_payment(p)
+    if issued_app:
+        res["issued_license_number"] = issued_app.license_number
+    return res
 
 
 @router.post("/payments/{payment_id}/proof")
@@ -250,8 +284,12 @@ def validate_payment(
         details=f"Décision Trésorier sur {p.receipt_number} : {p.status}. Note : {payload.treasurer_note or '—'}",
         ip_address=request.client.host if request.client else None,
     ))
+    issued_app = _auto_issue_awaiting_license(db, p, user, ip=request.client.host if request.client else None)
     db.commit()
-    return serialize_payment(p)
+    res = serialize_payment(p)
+    if issued_app:
+        res["issued_license_number"] = issued_app.license_number
+    return res
 
 
 @router.get("/payments/{payment_id}/receipt")

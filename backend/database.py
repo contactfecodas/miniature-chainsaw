@@ -40,6 +40,8 @@ def run_lightweight_migrations():
     if not is_sqlite:
         return
     migrations = [
+        ("users", "requested_role", "VARCHAR(40)"),
+        ("users", "account_status", "VARCHAR(20) NOT NULL DEFAULT 'active'"),
         ("users", "validator_approved", "BOOLEAN NOT NULL DEFAULT 0"),
         ("users", "validator_approved_by", "INTEGER"),
         ("users", "validator_approved_at", "DATETIME"),
@@ -51,6 +53,9 @@ def run_lightweight_migrations():
         ("license_applications", "request_international_license", "BOOLEAN NOT NULL DEFAULT 0"),
         ("license_applications", "response_channel", "VARCHAR(20) NOT NULL DEFAULT 'both'"),
         ("license_applications", "coach_action_token", "TEXT"),
+        ("license_applications", "payment_id", "INTEGER"),
+        ("license_applications", "payment_confirmed_at", "DATETIME"),
+        ("license_applications", "payment_confirmed_by", "INTEGER"),
     ]
     with engine.begin() as conn:
         for table_name, col_name, col_def in migrations:

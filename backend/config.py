@@ -34,12 +34,14 @@ class Settings:
 
     # Official federation contacts (defaults, synced into DB settings table)
     FEDERATION_EMAIL: str = os.getenv("FEDERATION_EMAIL", "contact.fecodas@gmail.com")
-    PRESIDENT_EMAIL: str = os.getenv("PRESIDENT_EMAIL", "president@fecodas.cd")
-    PRESIDENT_PHONE: str = os.getenv("PRESIDENT_PHONE", "+243810000001")
-    TECHNICAL_DIRECTOR_EMAIL: str = os.getenv("TECHNICAL_DIRECTOR_EMAIL", "dt@fecodas.cd")
-    TECHNICAL_DIRECTOR_PHONE: str = os.getenv("TECHNICAL_DIRECTOR_PHONE", "+243810000002")
-    SG_EMAIL: str = os.getenv("SG_EMAIL", "sg@fecodas.cd")
-    SG_PHONE: str = os.getenv("SG_PHONE", "+243810000003")
+    PRESIDENT_EMAIL: str = os.getenv("PRESIDENT_EMAIL", "spdservs@gmail.com")
+    PRESIDENT_PHONE: str = os.getenv("PRESIDENT_PHONE", "+33753284203")
+    VICE_PRESIDENT_EMAIL: str = os.getenv("VICE_PRESIDENT_EMAIL", "tmateta.feco@gmail.com")
+    VICE_PRESIDENT_PHONE: str = os.getenv("VICE_PRESIDENT_PHONE", "+33628094966")
+    TECHNICAL_DIRECTOR_EMAIL: str = os.getenv("TECHNICAL_DIRECTOR_EMAIL", "khevinnemakengo52@gmail.com")
+    TECHNICAL_DIRECTOR_PHONE: str = os.getenv("TECHNICAL_DIRECTOR_PHONE", "+243907773402")
+    SG_EMAIL: str = os.getenv("SG_EMAIL", "fistondimoke@gmail.com")
+    SG_PHONE: str = os.getenv("SG_PHONE", "+243821738706")
 
     # Google OAuth
     GOOGLE_CLIENT_ID: str = os.getenv("GOOGLE_CLIENT_ID", "")

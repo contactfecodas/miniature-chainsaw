@@ -95,7 +95,9 @@ VALID_ROLES = (
     "tresorier",
     "president",
     "vice_president",
+    "staff_technique",
     "staff_medical",
+    "juge",
     "interprete",
     "observateur",
 )
@@ -107,6 +109,8 @@ def serialize_profile(p: MemberProfile, include_full_id: bool = False) -> dict:
         "id": p.id,
         "user_id": p.user_id,
         "role": p.user.role if p.user else None,
+        "requested_role": p.user.requested_role if p.user else None,
+        "account_status": p.user.account_status if p.user else "active",
         "access_mode": p.user.access_mode if p.user else "read_write",
         "validator_approved": bool(p.user.validator_approved or p.user.role in ("president", "vice_president")) if p.user else False,
         "validator_approved_at": p.user.validator_approved_at.isoformat() if (p.user and p.user.validator_approved_at) else None,
@@ -354,7 +358,7 @@ def _apply_member_visibility_scope(query, user: User):
     if user.role in (
         "entraineur", "coach_national", "coach_adjoint",
         "directeur_technique", "directeur_technique_adjoint",
-        "staff_medical",
+        "staff_technique", "staff_medical", "juge",
     ):
         return query.filter(
             (MemberProfile.profile_category == "danseur") | (MemberProfile.user_id == user.id)
@@ -562,6 +566,7 @@ def update_user_role(
 
 
 @router.post("/users/{user_id}/approve-validator")
+@router.post("/users/{user_id}/approve-account")
 def approve_validator(
     user_id: int,
     payload: ValidatorApprovalRequest,
@@ -569,29 +574,51 @@ def approve_validator(
     admin: User = Depends(require_roles("president", "vice_president", write_required=True)),
     db: Session = Depends(get_db),
 ):
-    """President or Vice-President approves (or revokes) an official's right to validate athletes & licenses."""
+    """President or Vice-President validates an official account (SG, DT, DT Adjoint, Coach National, Coach Adjoint, Interprète, Juge, Staff Médical, Trésorier, Staff Technique) and grants validator habilitation."""
     target = db.query(User).options(joinedload(User.profile)).filter(User.id == user_id).first()
     if not target:
         raise HTTPException(status_code=404, detail="Utilisateur introuvable.")
 
-    target.validator_approved = payload.approved
-    target.validator_approved_by = admin.id if payload.approved else None
-    target.validator_approved_at = datetime.now(timezone.utc) if payload.approved else None
+    if payload.approved:
+        final_role = payload.role or target.requested_role or target.role
+        if final_role not in VALID_ROLES:
+            raise HTTPException(status_code=400, detail="Rôle invalide.")
+        target.role = final_role
+        target.requested_role = None
+        target.account_status = "active"
+        target.access_mode = payload.access_mode or target.access_mode or "read_write"
+        target.validator_approved = True
+        target.validator_approved_by = admin.id
+        target.validator_approved_at = datetime.now(timezone.utc)
+    else:
+        target.validator_approved = False
+        target.validator_approved_by = None
+        target.validator_approved_at = None
+        if target.account_status == "pending_approval":
+            target.account_status = "rejected"
 
     matricule = None
     if payload.approved and target.profile and target.role != "danseur":
+        if target.profile.profile_category == "danseur":
+            target.profile.profile_category = (
+                "staff_medical" if target.role == "staff_medical"
+                else ("direction" if target.role in ("president", "vice_president", "secretaire_general", "secretaire_general_adjoint", "tresorier", "observateur") else "staff_technique")
+            )
+        target.profile.license_status = "approved"
         matricule = ensure_official_matricule(db, target.profile)
 
     if target.profile:
+        can_validate_step1 = target.role in ("directeur_technique", "directeur_technique_adjoint", "coach_national")
         msg = (
-            f"Bonjour {target.profile.first_name}, le {admin.role.replace('_', ' ')} vous a HABILITÉ(E) comme validateur officiel FECODAS"
-            f"{' (Matricule officiel : ' + matricule + ')' if matricule else ''}. Vous pouvez désormais valider les athlètes et demandes de licence selon votre rôle."
+            f"Bonjour {target.profile.first_name}, votre compte officiel FECODAS ({target.role.replace('_', ' ')}) a été VALIDÉ et ACTIVÉ par le {admin.role.replace('_', ' ')} !"
+            f"{' Matricule officiel attribué : ' + matricule + '.' if matricule else ''}"
+            f"{' Vous pouvez désormais effectuer la 1ère validation des demandes de licence des danseurs/athlètes.' if can_validate_step1 else ' Votre accès officiel est désormais actif.'}"
             if payload.approved
-            else f"Bonjour {target.profile.first_name}, votre habilitation de validateur FECODAS a été suspendue par la Présidence. {payload.comment or ''}"
+            else f"Bonjour {target.profile.first_name}, votre demande / habilitation officielle FECODAS n'a pas été validée par la Présidence. {payload.comment or ''}"
         )
         notify_member(
             db, target.profile,
-            "[FECODAS] Habilitation de validateur officiel",
+            "[FECODAS] Confirmation de création & validation de votre compte officiel" if payload.approved else "[FECODAS] Statut de votre habilitation officielle",
             msg,
             related_entity=f"validator:{target.id}",
         )
@@ -600,15 +627,17 @@ def approve_validator(
         actor_user_id=admin.id,
         actor_name=f"{admin.profile.first_name} {admin.profile.last_name}" if admin.profile else "Président",
         actor_role=admin.role,
-        action="VALIDATOR_APPROVED" if payload.approved else "VALIDATOR_REVOKED",
+        action="OFFICIAL_ACCOUNT_APPROVED" if payload.approved else "VALIDATOR_REVOKED",
         target_type="user",
         target_id=str(target.id),
-        details=f"Habilitation validateur={payload.approved} (matricule={matricule or '—'}). Note : {payload.comment or '—'}",
+        details=f"Validation compte officiel={payload.approved}, rôle={target.role}, matricule={matricule or '—'}. Note : {payload.comment or '—'}",
         ip_address=request.client.host if request.client else None,
     ))
     db.commit()
     return {
         "user_id": target.id,
+        "role": target.role,
+        "account_status": target.account_status,
         "validator_approved": target.validator_approved,
         "official_matricule": matricule,
     }

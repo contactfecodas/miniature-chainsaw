@@ -25,7 +25,11 @@ from backend.security import (
     verify_password,
 )
 from backend.seed import get_setting
-from backend.services.notifications import send_whatsapp_notification
+from backend.services.notifications import (
+    notify_member,
+    send_email_notification,
+    send_whatsapp_notification,
+)
 
 router = APIRouter(prefix="/api/auth", tags=["Authentification"])
 
@@ -50,12 +54,15 @@ def serialize_user_session(user: User, db: Session) -> dict:
             "directeur_technique", "directeur_technique_adjoint",
             "secretaire_general", "secretaire_general_adjoint",
             "tresorier", "president", "vice_president",
-            "observateur", "staff_medical", "interprete",
+            "observateur", "staff_medical", "interprete", "juge", "staff_technique",
         ),
-        "can_validate_coach": is_write and is_validator_ok and user.role in ("entraineur", "coach_national", "coach_adjoint", "directeur_technique", "directeur_technique_adjoint", "president"),
-        "can_validate_dt": is_write and is_validator_ok and user.role in ("directeur_technique", "directeur_technique_adjoint", "president"),
-        "can_validate_sg": is_write and is_validator_ok and user.role in ("secretaire_general", "secretaire_general_adjoint", "president"),
-        "can_validate_president": is_write and user.role in ("president", "vice_president"),
+        "can_validate_step1": is_write and is_validator_ok and user.role in ("directeur_technique", "directeur_technique_adjoint", "coach_national", "president", "vice_president"),
+        "can_validate_step2": is_write and is_validator_ok and user.role in ("president", "vice_president", "secretaire_general"),
+        "can_confirm_payment": is_write and is_validator_ok and user.role in ("tresorier", "president", "vice_president", "secretaire_general"),
+        "can_validate_coach": is_write and is_validator_ok and user.role in ("directeur_technique", "directeur_technique_adjoint", "coach_national", "president", "vice_president"),
+        "can_validate_dt": is_write and is_validator_ok and user.role in ("directeur_technique", "directeur_technique_adjoint", "coach_national", "president", "vice_president"),
+        "can_validate_sg": is_write and is_validator_ok and user.role in ("secretaire_general", "president", "vice_president"),
+        "can_validate_president": is_write and user.role in ("president", "vice_president", "secretaire_general") and is_validator_ok,
         "can_coach_review": is_write and is_validator_ok and user.role in ("entraineur", "coach_national", "coach_adjoint", "directeur_technique", "directeur_technique_adjoint", "president"),
         "can_manage_events": is_write and user.role in ("secretaire_general", "secretaire_general_adjoint", "directeur_technique", "directeur_technique_adjoint", "president", "vice_president"),
         "can_manage_finance": is_write and user.role in ("tresorier", "president", "vice_president"),
@@ -70,6 +77,8 @@ def serialize_user_session(user: User, db: Session) -> dict:
             "email": user.email,
             "phone": user.phone,
             "role": user.role,
+            "requested_role": user.requested_role,
+            "account_status": user.account_status,
             "access_mode": user.access_mode,
             "validator_approved": is_validator_ok,
             "preferred_language": user.preferred_language,
@@ -141,12 +150,28 @@ def register(payload: RegisterRequest, request: Request, db: Session = Depends(g
 
     valid_categories = ("danseur", "staff_technique", "staff_medical", "direction")
     category = payload.profile_category if payload.profile_category in valid_categories else "danseur"
+    is_official_request = (category != "danseur") or bool(payload.requested_role and payload.requested_role != "danseur")
+
+    allowed_requested = (
+        "secretaire_general", "secretaire_general_adjoint",
+        "directeur_technique", "directeur_technique_adjoint",
+        "coach_national", "coach_adjoint", "entraineur",
+        "interprete", "juge", "staff_medical", "tresorier", "staff_technique", "observateur",
+    )
+    req_role = payload.requested_role if payload.requested_role in allowed_requested else (
+        "staff_medical" if category == "staff_medical"
+        else ("staff_technique" if category == "staff_technique"
+              else ("observateur" if category == "direction" else None))
+    )
 
     user = User(
         email=email,
         phone=phone,
         password_hash=hash_password(payload.password),
-        role="danseur",  # Elevated institutional roles are granted by President/Admin
+        role="danseur",  # Activated into official role once approved by President or Vice-President
+        requested_role=req_role if is_official_request else None,
+        account_status="pending_approval" if is_official_request else "active",
+        validator_approved=False,
         access_mode="read_write",
         preferred_language=payload.preferred_language if payload.preferred_language in ("fr", "en") else "fr",
         last_login_at=datetime.now(timezone.utc),
@@ -157,7 +182,7 @@ def register(payload: RegisterRequest, request: Request, db: Session = Depends(g
     profile = MemberProfile(
         user_id=user.id,
         profile_category=category,
-        sub_category=payload.sub_category or ("Athlète" if category == "danseur" else None),
+        sub_category=payload.sub_category or ("Athlète" if category == "danseur" else (req_role or "Officiel")),
         first_name=payload.first_name.strip(),
         last_name=payload.last_name.strip(),
         email=email,
@@ -166,14 +191,47 @@ def register(payload: RegisterRequest, request: Request, db: Session = Depends(g
         notification_channel="both" if (email and phone) else ("email" if email else "whatsapp"),
     )
     db.add(profile)
+    db.flush()
+
+    if is_official_request:
+        # Notify candidate & alert BOTH President and Vice-President for official account validation!
+        notify_member(
+            db, profile,
+            "[FECODAS] Demande de création de compte officiel reçue",
+            f"Bonjour {profile.first_name}, votre demande d'inscription officielle ({req_role}) a bien été enregistrée. Elle est en attente de validation par le Président ou le Vice-Président. Vous recevrez une confirmation dès l'activation de votre compte.",
+            related_entity=f"account:{user.id}",
+        )
+        pres_mail = get_setting(db, "president_email", settings.PRESIDENT_EMAIL)
+        pres_tel = get_setting(db, "president_phone", settings.PRESIDENT_PHONE)
+        vp_mail = get_setting(db, "vice_president_email", settings.VICE_PRESIDENT_EMAIL)
+        vp_tel = get_setting(db, "vice_president_phone", settings.VICE_PRESIDENT_PHONE)
+        subj = f"[FECODAS] Validation compte officiel requise — {profile.first_name} {profile.last_name} ({req_role})"
+        msg = (
+            f"Nouvelle inscription d'un officiel en attente de validation (Président ou Vice-Président) :\n"
+            f"- Nom : {profile.first_name} {profile.last_name}\n"
+            f"- Rôle demandé : {req_role} ({category})\n"
+            f"- Contact : {email or '—'} / {phone or '—'}\n"
+            f"Connectez-vous au portail FECODAS → Fichier Membres pour valider son compte et son habilitation."
+        )
+        for lbl, m_addr, p_addr in [("Président", pres_mail, pres_tel), ("Vice-Président", vp_mail, vp_tel)]:
+            send_email_notification(db, m_addr, subj, msg, recipient_name=f"{lbl} FECODAS", related_entity=f"account:{user.id}")
+            send_whatsapp_notification(db, p_addr, msg, recipient_name=f"{lbl} FECODAS", subject=subj, related_entity=f"account:{user.id}")
+    else:
+        notify_member(
+            db, profile,
+            "[FECODAS] Bienvenue ! Compte athlète créé",
+            f"Bonjour {profile.first_name}, votre compte FECODAS est actif. Complétez votre profil et soumettez votre demande de licence.",
+            related_entity=f"account:{user.id}",
+        )
+
     db.add(AuditLog(
         actor_user_id=user.id,
         actor_name=f"{profile.first_name} {profile.last_name}",
         actor_role=user.role,
-        action="USER_REGISTERED",
+        action="OFFICIAL_ACCOUNT_REQUESTED" if is_official_request else "USER_REGISTERED",
         target_type="user",
         target_id=str(user.id),
-        details=f"Inscription compte ({category}) via {'Email+Tél' if email and phone else ('Email' if email else 'Téléphone')}.",
+        details=f"Inscription compte ({category}, rôle demandé={req_role or 'danseur'}, statut={user.account_status}).",
         ip_address=request.client.host if request.client else None,
     ))
     db.commit()

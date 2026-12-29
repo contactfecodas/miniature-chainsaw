@@ -19,6 +19,29 @@ window.ViewsModules = {
       const wdsfCalUrl = fed.wdsf_calendar_url || 'https://www.worlddancesport.org/Calendar/Competition';
 
       container.innerHTML = `
+        ${permissions.can_admin && pendingAccounts.length > 0 ? `
+          <div class="card" style="border-left:4px solid var(--gold);background:#FFFDF5;">
+            <div class="card-header">
+              <div>
+                <div class="card-title">⏳ Comptes Officiels en attente de validation (${pendingAccounts.length})</div>
+                <div class="card-subtitle">Validez les inscriptions SG, DT, DT Adjoint, Coach National, Coach Adjoint, Interprète, Juge, Staff Médical, Trésorier…</div>
+              </div>
+            </div>
+            ${pendingAccounts.map((pa) => `
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid #F1F5F9;">
+                <div>
+                  <b>${esc(pa.full_name)}</b> — <span class="badge badge-gold">Rôle demandé : ${esc(t('role_' + (pa.requested_role || pa.role)))}</span>
+                  <div style="font-size:0.78rem;color:var(--muted);">${esc(pa.email || '—')} • ${esc(pa.phone_primary || '—')}</div>
+                </div>
+                <div style="display:flex;gap:6px;">
+                  <button class="btn btn-success btn-sm" onclick="ViewsModules.approveOfficialAccount(${pa.user_id}, '${esc(pa.requested_role || pa.role)}', true)">✓ Valider &amp; Activer le compte</button>
+                  <button class="btn btn-danger btn-sm" onclick="ViewsModules.approveOfficialAccount(${pa.user_id}, '${esc(pa.requested_role || pa.role)}', false)">✗ Refuser</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        ` : ''}
+
         <div class="card">
           <div class="card-header">
             <div>
@@ -622,7 +645,9 @@ window.ViewsModules = {
           await API.request(`/api/finance/payments/${pay.id}/proof`, { method: 'POST', body: pfd });
         }
         closeModal();
-        showToast(`Paiement enregistré (${pay.receipt_number}) !`, 'success');
+        showToast(pay.issued_license_number
+          ? `Paiement confirmé ! Licence officielle émise : ${pay.issued_license_number} !`
+          : `Paiement enregistré (${pay.receipt_number}) !`, 'success');
         this.renderFinance(container);
       } catch (err) {
         showToast(err.message, 'error');
@@ -634,11 +659,13 @@ window.ViewsModules = {
     const note = prompt(decision === 'confirm' ? 'Note Trésorier (optionnel) :' : 'Motif du rejet :');
     if (note === null) return;
     try {
-      await API.request(`/api/finance/payments/${paymentId}/validate`, {
+      const res = await API.request(`/api/finance/payments/${paymentId}/validate`, {
         method: 'POST',
         body: JSON.stringify({ decision, treasurer_note: note || null })
       });
-      showToast('Décision comptable enregistrée !', 'success');
+      showToast(res.issued_license_number
+        ? `Paiement confirmé ! Licence émise et envoyée au danseur : ${res.issued_license_number}`
+        : 'Décision comptable enregistrée !', 'success');
       this.renderFinance(document.getElementById('page-content'));
     } catch (err) {
       showToast(err.message, 'error');
@@ -716,7 +743,10 @@ window.ViewsModules = {
     const { user, permissions } = window.AppState.session;
     container.innerHTML = `<div class="card">Chargement du fichier des membres...</div>`;
     try {
-      const catalog = await API.request('/api/members/catalog');
+      const [catalog, pendingAccounts] = await Promise.all([
+        API.request('/api/members/catalog'),
+        permissions.can_admin ? API.request('/api/members').then((list) => list.filter((m) => m.account_status === 'pending_approval')) : Promise.resolve([])
+      ]);
 
       const isDirector = ['president', 'vice_president'].includes(user.role);
       const isSG = ['secretaire_general', 'secretaire_general_adjoint', 'tresorier', 'observateur', 'interprete'].includes(user.role);
@@ -745,6 +775,29 @@ window.ViewsModules = {
           : [['danseur', 'Danseurs / Athlètes']]);
 
       container.innerHTML = `
+        ${permissions.can_admin && pendingAccounts.length > 0 ? `
+          <div class="card" style="border-left:4px solid var(--gold);background:#FFFDF5;">
+            <div class="card-header">
+              <div>
+                <div class="card-title">⏳ Comptes Officiels en attente de validation (${pendingAccounts.length})</div>
+                <div class="card-subtitle">Validez les inscriptions SG, DT, DT Adjoint, Coach National, Coach Adjoint, Interprète, Juge, Staff Médical, Trésorier…</div>
+              </div>
+            </div>
+            ${pendingAccounts.map((pa) => `
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid #F1F5F9;">
+                <div>
+                  <b>${esc(pa.full_name)}</b> — <span class="badge badge-gold">Rôle demandé : ${esc(t('role_' + (pa.requested_role || pa.role)))}</span>
+                  <div style="font-size:0.78rem;color:var(--muted);">${esc(pa.email || '—')} • ${esc(pa.phone_primary || '—')}</div>
+                </div>
+                <div style="display:flex;gap:6px;">
+                  <button class="btn btn-success btn-sm" onclick="ViewsModules.approveOfficialAccount(${pa.user_id}, '${esc(pa.requested_role || pa.role)}', true)">✓ Valider &amp; Activer le compte</button>
+                  <button class="btn btn-danger btn-sm" onclick="ViewsModules.approveOfficialAccount(${pa.user_id}, '${esc(pa.requested_role || pa.role)}', false)">✗ Refuser</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        ` : ''}
+
         <div class="card">
           <div class="card-header">
             <div>
@@ -986,7 +1039,7 @@ window.ViewsModules = {
       'directeur_technique', 'directeur_technique_adjoint',
       'secretaire_general', 'secretaire_general_adjoint',
       'tresorier', 'president', 'vice_president',
-      'staff_medical', 'interprete', 'observateur'
+      'staff_technique', 'staff_medical', 'juge', 'interprete', 'observateur'
     ];
     openModal(`
       <div class="card-header">
@@ -1044,6 +1097,21 @@ window.ViewsModules = {
         showToast(err.message, 'error');
       }
     };
+  },
+
+  async approveOfficialAccount(userId, role, approved) {
+    try {
+      const res = await API.request(`/api/members/users/${userId}/approve-account`, {
+        method: 'POST',
+        body: JSON.stringify({ approved, role })
+      });
+      showToast(approved
+        ? `Compte officiel validé (${res.role})${res.official_matricule ? ' • Matricule ' + res.official_matricule : ''} ! Confirmation envoyée.`
+        : 'Demande de compte officiel refusée.', 'success');
+      this.renderMembers(document.getElementById('page-content'));
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
   },
 
   async toggleValidatorApproval(userId, approved) {
@@ -1228,6 +1296,29 @@ window.ViewsModules = {
       const roAttr = permissions.can_admin ? '' : 'disabled';
 
       container.innerHTML = `
+        ${permissions.can_admin && pendingAccounts.length > 0 ? `
+          <div class="card" style="border-left:4px solid var(--gold);background:#FFFDF5;">
+            <div class="card-header">
+              <div>
+                <div class="card-title">⏳ Comptes Officiels en attente de validation (${pendingAccounts.length})</div>
+                <div class="card-subtitle">Validez les inscriptions SG, DT, DT Adjoint, Coach National, Coach Adjoint, Interprète, Juge, Staff Médical, Trésorier…</div>
+              </div>
+            </div>
+            ${pendingAccounts.map((pa) => `
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid #F1F5F9;">
+                <div>
+                  <b>${esc(pa.full_name)}</b> — <span class="badge badge-gold">Rôle demandé : ${esc(t('role_' + (pa.requested_role || pa.role)))}</span>
+                  <div style="font-size:0.78rem;color:var(--muted);">${esc(pa.email || '—')} • ${esc(pa.phone_primary || '—')}</div>
+                </div>
+                <div style="display:flex;gap:6px;">
+                  <button class="btn btn-success btn-sm" onclick="ViewsModules.approveOfficialAccount(${pa.user_id}, '${esc(pa.requested_role || pa.role)}', true)">✓ Valider &amp; Activer le compte</button>
+                  <button class="btn btn-danger btn-sm" onclick="ViewsModules.approveOfficialAccount(${pa.user_id}, '${esc(pa.requested_role || pa.role)}', false)">✗ Refuser</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        ` : ''}
+
         <div class="card">
           <div class="card-header">
             <div>
@@ -1243,27 +1334,35 @@ window.ViewsModules = {
             </div>
             <div class="grid-2">
               <div class="form-group">
-                <label class="form-label">Email Officiel du Président (Validation Étape 3) *</label>
+                <label class="form-label">Email Officiel du Président *</label>
                 <input class="form-control" name="president_email" value="${esc(cfg.president_email)}" ${roAttr} />
               </div>
               <div class="form-group">
-                <label class="form-label">Téléphone / WhatsApp Président</label>
+                <label class="form-label">WhatsApp / Téléphone Président</label>
                 <input class="form-control" name="president_phone" value="${esc(cfg.president_phone)}" ${roAttr} />
               </div>
               <div class="form-group">
-                <label class="form-label">Email Officiel du Directeur Technique (Validation Étape 2) *</label>
+                <label class="form-label">Email Officiel du Vice-Président *</label>
+                <input class="form-control" name="vice_president_email" value="${esc(cfg.vice_president_email || 'tmateta.feco@gmail.com')}" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">WhatsApp / Téléphone Vice-Président</label>
+                <input class="form-control" name="vice_president_phone" value="${esc(cfg.vice_president_phone || '+33628094966')}" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Email Officiel du Directeur Technique (DT — Étape 1) *</label>
                 <input class="form-control" name="technical_director_email" value="${esc(cfg.technical_director_email)}" ${roAttr} />
               </div>
               <div class="form-group">
-                <label class="form-label">Téléphone / WhatsApp Directeur Technique</label>
+                <label class="form-label">WhatsApp / Téléphone Directeur Technique (DT)</label>
                 <input class="form-control" name="technical_director_phone" value="${esc(cfg.technical_director_phone)}" ${roAttr} />
               </div>
               <div class="form-group">
-                <label class="form-label">Email Coach National / Entraîneur (Validation Étape 1) *</label>
-                <input class="form-control" name="coach_email" value="${esc(cfg.coach_email || 'entraineur@fecodas.cd')}" ${roAttr} />
+                <label class="form-label">Email Coach National (Étape 1)</label>
+                <input class="form-control" name="coach_email" value="${esc(cfg.coach_email || 'coach.national@fecodas.cd')}" ${roAttr} />
               </div>
               <div class="form-group">
-                <label class="form-label">Téléphone / WhatsApp Coach National / Entraîneur</label>
+                <label class="form-label">WhatsApp / Téléphone Coach National</label>
                 <input class="form-control" name="coach_phone" value="${esc(cfg.coach_phone || '+243810000005')}" ${roAttr} />
               </div>
               <div class="form-group">
@@ -1361,6 +1460,8 @@ window.ViewsModules = {
                 federation_email: fd.get('federation_email'),
                 president_email: fd.get('president_email'),
                 president_phone: fd.get('president_phone'),
+                vice_president_email: fd.get('vice_president_email'),
+                vice_president_phone: fd.get('vice_president_phone'),
                 technical_director_email: fd.get('technical_director_email'),
                 technical_director_phone: fd.get('technical_director_phone'),
                 sg_email: fd.get('sg_email'),

@@ -72,7 +72,9 @@ class User(Base):
     role = Column(String(40), nullable=False, default="danseur")
     # Granular write vs read-only control (requested explicitly for Direction / CG / observers)
     access_mode = Column(String(20), nullable=False, default="read_write")  # read_write | read_only
-    # Validator habilitation: every official with validation rights must first be approved by President or Vice-President
+    # Validator habilitation: every official account/validator must first be approved by President or Vice-President
+    requested_role = Column(String(40), nullable=True)  # Pending official role requested at registration
+    account_status = Column(String(20), nullable=False, default="active")  # active | pending_approval | rejected
     validator_approved = Column(Boolean, default=False, nullable=False)
     validator_approved_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     validator_approved_at = Column(DateTime, nullable=True)
@@ -205,6 +207,11 @@ class LicenseApplication(Base):
     coach_action_token = Column(Text, nullable=True)
     dt_action_token = Column(Text, nullable=True)
     president_action_token = Column(Text, nullable=True)
+
+    # Payment confirmation step (after Step 2 approval -> awaiting_payment -> paid/approved)
+    payment_id = Column(Integer, ForeignKey("payments.id", ondelete="SET NULL"), nullable=True)
+    payment_confirmed_at = Column(DateTime, nullable=True)
+    payment_confirmed_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
 
     # Generated official license
     license_number = Column(String(60), unique=True, nullable=True, index=True)

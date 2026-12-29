@@ -47,10 +47,10 @@ def dashboard_stats(user: User = Depends(get_current_user), db: Session = Depend
     total_medical = db.query(MemberProfile).filter(MemberProfile.profile_category == "staff_medical").count()
     total_direction = db.query(MemberProfile).filter(MemberProfile.profile_category == "direction").count()
     active_licenses = db.query(MemberProfile).filter(MemberProfile.license_status == "approved").count()
-    pending_coach = db.query(LicenseApplication).filter(LicenseApplication.status == "pending_coach").count()
-    pending_dt = db.query(LicenseApplication).filter(LicenseApplication.status == "pending_dt").count()
-    pending_sg = db.query(LicenseApplication).filter(LicenseApplication.status == "pending_sg").count()
-    pending_pres = db.query(LicenseApplication).filter(LicenseApplication.status == "pending_president").count()
+    pending_step1 = db.query(LicenseApplication).filter(LicenseApplication.status.in_(["pending_step1", "pending_coach", "pending_dt"])).count()
+    pending_step2 = db.query(LicenseApplication).filter(LicenseApplication.status.in_(["pending_step2", "pending_sg", "pending_president"])).count()
+    awaiting_payment = db.query(LicenseApplication).filter(LicenseApplication.status == "awaiting_payment").count()
+    pending_accounts = db.query(User).filter(User.account_status == "pending_approval").count()
 
     confirmed_rev = sum(p.amount for p in db.query(Payment).filter(Payment.status == "confirmed").all())
     total_exp = sum(e.amount for e in db.query(Expense).all())
@@ -63,14 +63,14 @@ def dashboard_stats(user: User = Depends(get_current_user), db: Session = Depend
             "staff": total_staff,
             "medical": total_medical,
             "direction": total_direction,
+            "pending_official_accounts": pending_accounts,
         },
         "licenses": {
             "active": active_licenses,
-            "pending_coach": pending_coach,
-            "pending_dt": pending_dt,
-            "pending_sg": pending_sg,
-            "pending_president": pending_pres,
-            "total_pending": pending_coach + pending_dt + pending_sg + pending_pres,
+            "pending_step1": pending_step1,
+            "pending_step2": pending_step2,
+            "awaiting_payment": awaiting_payment,
+            "total_pending": pending_step1 + pending_step2 + awaiting_payment,
         },
         "upcoming_events": upcoming_events,
         "finance": {
@@ -90,13 +90,15 @@ def get_federation_settings(
     raw = {r.key: r.value for r in rows}
     return {
         "federation_email": raw.get("federation_email", "contact.fecodas@gmail.com"),
-        "president_email": raw.get("president_email", ""),
-        "president_phone": raw.get("president_phone", ""),
-        "technical_director_email": raw.get("technical_director_email", ""),
-        "technical_director_phone": raw.get("technical_director_phone", ""),
-        "sg_email": raw.get("sg_email", ""),
-        "sg_phone": raw.get("sg_phone", ""),
-        "coach_email": raw.get("coach_email", "entraineur@fecodas.cd"),
+        "president_email": raw.get("president_email", "spdservs@gmail.com"),
+        "president_phone": raw.get("president_phone", "+33753284203"),
+        "vice_president_email": raw.get("vice_president_email", "tmateta.feco@gmail.com"),
+        "vice_president_phone": raw.get("vice_president_phone", "+33628094966"),
+        "technical_director_email": raw.get("technical_director_email", "khevinnemakengo52@gmail.com"),
+        "technical_director_phone": raw.get("technical_director_phone", "+243907773402"),
+        "sg_email": raw.get("sg_email", "fistondimoke@gmail.com"),
+        "sg_phone": raw.get("sg_phone", "+243821738706"),
+        "coach_email": raw.get("coach_email", "coach.national@fecodas.cd"),
         "coach_phone": raw.get("coach_phone", "+243810000005"),
         "require_sg_step": raw.get("require_sg_step", "false").lower() == "true",
         "license_fee_usd": float(raw.get("license_fee_usd", "35")),

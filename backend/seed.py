@@ -57,15 +57,17 @@ def seed_database(db: Session) -> None:
     # 1. Federation settings (idempotent)
     default_settings = {
         "federation_email": (settings.FEDERATION_EMAIL, "Adresse email officielle de la FECODAS"),
-        "president_email": (settings.PRESIDENT_EMAIL, "Email officiel du Président pour validation finale des licences"),
-        "president_phone": (settings.PRESIDENT_PHONE, "Téléphone / WhatsApp du Président"),
-        "technical_director_email": (settings.TECHNICAL_DIRECTOR_EMAIL, "Email officiel du Directeur Technique (Validation étape 1)"),
-        "technical_director_phone": (settings.TECHNICAL_DIRECTOR_PHONE, "Téléphone / WhatsApp du Directeur Technique"),
-        "sg_email": (settings.SG_EMAIL, "Email officiel du Secrétaire Général"),
-        "sg_phone": (settings.SG_PHONE, "Téléphone / WhatsApp du Secrétaire Général"),
-        "coach_email": ("entraineur@fecodas.cd", "Email officiel du Coach National / Entraîneur (Validation étape 1)"),
-        "coach_phone": ("+243810000005", "Téléphone / WhatsApp du Coach National / Entraîneur"),
-        "require_sg_step": ("false", "Si true, ajoute l'étape obligatoire du Secrétaire Général entre le DT et le Président"),
+        "president_email": (settings.PRESIDENT_EMAIL, "Email officiel du Président"),
+        "president_phone": (settings.PRESIDENT_PHONE, "WhatsApp / Téléphone du Président"),
+        "vice_president_email": (settings.VICE_PRESIDENT_EMAIL, "Email officiel du Vice-Président"),
+        "vice_president_phone": (settings.VICE_PRESIDENT_PHONE, "WhatsApp / Téléphone du Vice-Président"),
+        "technical_director_email": (settings.TECHNICAL_DIRECTOR_EMAIL, "Email officiel du Directeur Technique (Étape 1)"),
+        "technical_director_phone": (settings.TECHNICAL_DIRECTOR_PHONE, "WhatsApp / Téléphone du Directeur Technique"),
+        "sg_email": (settings.SG_EMAIL, "Email officiel du Secrétaire Général (SG)"),
+        "sg_phone": (settings.SG_PHONE, "WhatsApp / Téléphone du Secrétaire Général"),
+        "coach_email": ("coach.national@fecodas.cd", "Email du Coach National"),
+        "coach_phone": ("+243810000005", "WhatsApp / Téléphone du Coach National"),
+        "require_sg_step": ("false", "Option historique — le SG valide désormais directement à l'Étape 2 avec le Président/VP"),
         "license_fee_usd": ("35", "Tarif annuel de la licence fédérale FECODAS (USD)"),
         "annual_membership_fee_usd": ("50", "Cotisation annuelle membre/club FECODAS (USD)"),
         "bank_name": (settings.PAYMENT_BANK_NAME, "Banque de la FECODAS"),
@@ -103,6 +105,75 @@ def seed_database(db: Session) -> None:
 
     # Check if users already seeded
     if db.query(User).count() > 0:
+        # Sync real official contacts into existing DB settings & official accounts
+        real_setting_updates = {
+            "president_email": settings.PRESIDENT_EMAIL,
+            "president_phone": settings.PRESIDENT_PHONE,
+            "vice_president_email": settings.VICE_PRESIDENT_EMAIL,
+            "vice_president_phone": settings.VICE_PRESIDENT_PHONE,
+            "sg_email": settings.SG_EMAIL,
+            "sg_phone": settings.SG_PHONE,
+            "technical_director_email": settings.TECHNICAL_DIRECTOR_EMAIL,
+            "technical_director_phone": settings.TECHNICAL_DIRECTOR_PHONE,
+        }
+        old_demo_vals = {
+            "president@fecodas.cd", "+243810000001", "sg@fecodas.cd", "+243810000003",
+            "dt@fecodas.cd", "+243810000002", "",
+        }
+        for k, v in real_setting_updates.items():
+            row = db.query(FederationSetting).filter(FederationSetting.key == k).first()
+            if not row:
+                db.add(FederationSetting(key=k, value=v))
+            elif row.value in old_demo_vals:
+                row.value = v
+
+        # Migrate demo official login emails/phones to real official contacts if still on old placeholders
+        migrate_officials = [
+            ("president@fecodas.cd", settings.PRESIDENT_EMAIL, settings.PRESIDENT_PHONE),
+            ("sg@fecodas.cd", settings.SG_EMAIL, settings.SG_PHONE),
+            ("dt@fecodas.cd", settings.TECHNICAL_DIRECTOR_EMAIL, settings.TECHNICAL_DIRECTOR_PHONE),
+        ]
+        for old_mail, new_mail, new_phone in migrate_officials:
+            u_old = db.query(User).filter(User.email == old_mail).first()
+            if u_old and not db.query(User).filter(User.email == new_mail).first():
+                u_old.email = new_mail
+                u_old.phone = new_phone
+                if u_old.profile:
+                    u_old.profile.email = new_mail
+                    u_old.profile.phone_primary = new_phone
+                    u_old.profile.whatsapp_number = new_phone
+
+        # Ensure Vice-President account exists on existing DB
+        if not db.query(User).filter(User.email == settings.VICE_PRESIDENT_EMAIL).first():
+            vp_u = User(
+                email=settings.VICE_PRESIDENT_EMAIL,
+                phone=settings.VICE_PRESIDENT_PHONE,
+                password_hash=hash_password("Fecodas2026!"),
+                role="vice_president",
+                access_mode="read_write",
+                account_status="active",
+                validator_approved=True,
+                validator_approved_at=datetime.now(timezone.utc),
+            )
+            db.add(vp_u)
+            db.flush()
+            db.add(MemberProfile(
+                user_id=vp_u.id,
+                profile_category="direction",
+                sub_category="Vice-Président",
+                first_name="Vice-Président",
+                last_name="FECODAS",
+                nationality="Congolaise (RDC)",
+                residence_city="Kinshasa",
+                email=settings.VICE_PRESIDENT_EMAIL,
+                phone_primary=settings.VICE_PRESIDENT_PHONE,
+                whatsapp_number=settings.VICE_PRESIDENT_PHONE,
+                notification_channel="both",
+                federation_function="Vice-Président National FECODAS",
+                license_status="approved",
+                license_valid_until=date(2026, 12, 31),
+            ))
+
         # Backfill nicknames, validator approvals, and official matricules on existing DB seamlessly
         nick_map = {
             "danseur@fecodas.cd": "B-Boy FlashKin",
@@ -123,7 +194,7 @@ def seed_database(db: Session) -> None:
         ordered_official_roles = [
             "president", "vice_president", "secretaire_general", "secretaire_general_adjoint",
             "directeur_technique", "directeur_technique_adjoint", "tresorier",
-            "coach_national", "entraineur", "coach_adjoint", "staff_medical", "interprete", "observateur",
+            "coach_national", "entraineur", "coach_adjoint", "staff_medical", "interprete", "juge", "observateur",
         ]
         mat_seq = db.query(LicenseSequence).filter(LicenseSequence.year == 0).first()
         if not mat_seq:
@@ -134,7 +205,7 @@ def seed_database(db: Session) -> None:
         for role_name in ordered_official_roles:
             role_users = db.query(User).filter(User.role == role_name).order_by(User.id.asc()).all()
             for ru in role_users:
-                if ru.role in ("president", "vice_president", "directeur_technique", "secretaire_general", "tresorier", "entraineur") and not ru.validator_approved:
+                if ru.role in ("president", "vice_president", "directeur_technique", "secretaire_general", "tresorier", "coach_national", "entraineur") and not ru.validator_approved and ru.account_status == "active":
                     ru.validator_approved = True
                     ru.validator_approved_by = pres_user.id if pres_user else ru.id
                     ru.validator_approved_at = datetime.now(timezone.utc)
@@ -212,36 +283,42 @@ def seed_database(db: Session) -> None:
 
     # Official accounts (incremental matricules starting from President = FCD-MAT-0001)
     u_pres, p_pres = make_user(
-        "president@fecodas.cd", "+243810000001", "president", "read_write",
-        "direction", "Président", "Jean-Marc", "Kabongo",
+        settings.PRESIDENT_EMAIL, settings.PRESIDENT_PHONE, "president", "read_write",
+        "direction", "Président", "Président", "FECODAS",
         function="Président National FECODAS", matricule="FCD-MAT-0001",
         license_status="approved", validator_approved=True
     )
-    u_dt, p_dt = make_user(
-        "dt@fecodas.cd", "+243810000002", "directeur_technique", "read_write",
-        "staff_technique", "Directeur Technique", "Patrick", "Mbuyi",
-        disc_codes=["BREAKING", "HIPHOP", "LATINE"],
-        function="Directeur Technique National (DTN)", matricule="FCD-MAT-0002",
+    u_vp, p_vp = make_user(
+        settings.VICE_PRESIDENT_EMAIL, settings.VICE_PRESIDENT_PHONE, "vice_president", "read_write",
+        "direction", "Vice-Président", "Vice-Président", "FECODAS",
+        function="Vice-Président National FECODAS", matricule="FCD-MAT-0002",
         license_status="approved", validator_approved=True
     )
     u_sg, p_sg = make_user(
-        "sg@fecodas.cd", "+243810000003", "secretaire_general", "read_write",
-        "direction", "Secrétaire Général", "Chantal", "Lukusa", gender="F",
+        settings.SG_EMAIL, settings.SG_PHONE, "secretaire_general", "read_write",
+        "direction", "Secrétaire Général", "Fiston", "Dimoke",
         function="Secrétaire Général FECODAS", matricule="FCD-MAT-0003",
+        license_status="approved", validator_approved=True
+    )
+    u_dt, p_dt = make_user(
+        settings.TECHNICAL_DIRECTOR_EMAIL, settings.TECHNICAL_DIRECTOR_PHONE, "directeur_technique", "read_write",
+        "staff_technique", "Directeur Technique", "Khevinne", "Makengo",
+        disc_codes=["BREAKING", "HIPHOP", "LATINE"],
+        function="Directeur Technique National (DTN)", matricule="FCD-MAT-0004",
         license_status="approved", validator_approved=True
     )
     u_tres, p_tres = make_user(
         "tresorier@fecodas.cd", "+243810000004", "tresorier", "read_write",
         "direction", "Trésorier", "Didier", "Kabila",
-        function="Trésorier Général", matricule="FCD-MAT-0004",
+        function="Trésorier Général", matricule="FCD-MAT-0005",
         license_status="approved", validator_approved=True
     )
     u_coach, p_coach = make_user(
-        "entraineur@fecodas.cd", "+243810000005", "entraineur", "read_write",
-        "staff_technique", "Entraîneur", "Serge", "Tshibangu",
+        "coach.national@fecodas.cd", "+243810000005", "coach_national", "read_write",
+        "staff_technique", "Coach National", "Serge", "Tshibangu",
         club_name="Kinshasa Breaking Academy", disc_codes=["BREAKING", "HIPHOP"],
-        function="Entraîneur Principal Breaking", managed_club="Kinshasa Breaking Academy",
-        managed_disc="BREAKING", matricule="FCD-MAT-0005",
+        function="Coach National Breaking", managed_club="Kinshasa Breaking Academy",
+        managed_disc="BREAKING", matricule="FCD-MAT-0006",
         license_status="approved", validator_approved=True
     )
     # Read-only official account (demonstrating lecture seule requirement!)
@@ -249,7 +326,7 @@ def seed_database(db: Session) -> None:
         "observateur@fecodas.cd", "+243810000006", "observateur", "read_only",
         "direction", "Représentant permanent", "Nadine", "Mputu", gender="F",
         function="Représentante Permanente / Commission Juridique (Lecture seule)",
-        matricule="FCD-MAT-0006", license_status="approved", validator_approved=False
+        matricule="FCD-MAT-0007", license_status="approved", validator_approved=False
     )
 
     # Demo dancers (new license format FCD/<DISC2>/<VILLE3>/<YYYYMMDD>-<NNNN>)
@@ -264,14 +341,14 @@ def seed_database(db: Session) -> None:
         "grace.latine@fecodas.cd", "+243825552200", "danseur", "read_write",
         "danseur", "Athlète", "Grâce", "Ilunga", gender="F", nickname="Grace Latine",
         club_name="Étoile Latine & Standard Gombe", disc_codes=["LATINE", "STANDARD", "SALSA"],
-        level="Élite / National", license_status="pending_coach"
+        level="Élite / National", license_status="pending_step1"
     )
     # Phone-only dancer (zero email — demonstrates phone-only auth!)
     u_d3, p_d3 = make_user(
         None, "+243997773300", "danseur", "read_write",
         "danseur", "Athlète", "Cédric", "Mutombo",
         city="Lubumbashi", club_name="Lubumbashi Urban Dance Club",
-        disc_codes=["BREAKING", "FREESTYLE"], level="Avancé", license_status="pending_president"
+        disc_codes=["BREAKING", "FREESTYLE"], level="Avancé", license_status="pending_step2"
     )
     # Dedicated test dancer account (test@fecodas.cd / +243810002026 / Test2026!)
     u_test, p_test = make_user(
@@ -284,25 +361,24 @@ def seed_database(db: Session) -> None:
     p_test.request_national_license = True
     p_test.request_international_license = True
 
-    # Sequence counters: year=0 for official matricules (6 issued), year=2026 for athlete licenses (1 issued)
-    db.add(LicenseSequence(year=0, last_number=6))
+    # Sequence counters: year=0 for official matricules (7 issued), year=2026 for athlete licenses (1 issued)
+    db.add(LicenseSequence(year=0, last_number=7))
     db.add(LicenseSequence(year=2026, last_number=1))
 
-    # Sample license applications (1 approved, 1 pending Coach, 1 pending President)
+    # Sample license applications (1 approved, 1 pending step 1, 1 pending step 2)
     now = datetime.now(timezone.utc)
     db.add(LicenseApplication(
         profile_id=p_d1.id,
         season_year=2026,
         status="approved",
-        coach_reviewed_by=u_coach.id,
-        coach_reviewed_at=now - timedelta(days=11),
-        coach_comment="Niveau Breaking confirmé au club.",
         dt_validated_by=u_dt.id,
         dt_validated_at=now - timedelta(days=10),
-        dt_comment="Niveau international Breaking confirmé, éligible WDSF.",
+        dt_comment="Étape 1 validée : niveau international Breaking confirmé.",
         president_validated_by=u_pres.id,
         president_validated_at=now - timedelta(days=9),
-        president_comment="Approuvé pour la saison 2026.",
+        president_comment="Étape 2 confirmée pour la saison 2026.",
+        payment_confirmed_at=now - timedelta(days=9),
+        payment_confirmed_by=u_tres.id,
         license_number="FCD/BR/KIN/20260115-0001",
         qr_verify_url=f"{settings.APP_BASE_URL}/#/verify/FCD%2FBR%2FKIN%2F20260115-0001",
         submitted_at=now - timedelta(days=12),
@@ -310,18 +386,18 @@ def seed_database(db: Session) -> None:
     db.add(LicenseApplication(
         profile_id=p_d2.id,
         season_year=2026,
-        status="pending_coach",
+        status="pending_step1",
         applicant_note="Demande de licence 2026 — Latine & Standard.",
         submitted_at=now - timedelta(days=2),
     ))
     db.add(LicenseApplication(
         profile_id=p_d3.id,
         season_year=2026,
-        status="pending_president",
+        status="pending_step2",
         applicant_note="Inscription Breaking Lubumbashi (contact WhatsApp uniquement).",
         dt_validated_by=u_dt.id,
         dt_validated_at=now - timedelta(days=1),
-        dt_comment="Bon niveau technique constaté lors des qualifications régionales.",
+        dt_comment="Étape 1 validée : bon niveau technique lors des qualifications régionales.",
         submitted_at=now - timedelta(days=3),
     ))
 
