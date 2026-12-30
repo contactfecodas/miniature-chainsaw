@@ -112,20 +112,40 @@ window.ViewsCore = {
                 </select>
               </div>
               <div class="form-group hidden" id="reg-role-box">
-                <label class="form-label">Fonction officielle demandée (validée par Président ou Vice-Président) *</label>
-                <select class="form-control" name="requested_role">
-                  <option value="directeur_technique">Directeur Technique (DT)</option>
+                <label class="form-label">Fonction officielle demandée (validée par Président / Vice-Président / SG) *</label>
+                <select class="form-control" name="requested_role" id="reg-role-sel">
+                  <option value="president_ligue">Président de la Ligue</option>
+                  <option value="secretaire_ligue">Secrétaire de la Ligue</option>
+                  <option value="dt_ligue">Directeur Technique de la Ligue</option>
+                  <option value="directeur_technique">Directeur Technique National (DT)</option>
                   <option value="directeur_technique_adjoint">Directeur Technique Adjoint</option>
                   <option value="coach_national">Coach National</option>
                   <option value="coach_adjoint">Coach Adjoint</option>
+                  <option value="entraineur">Entraîneur / Coach de Club</option>
                   <option value="secretaire_general">Secrétaire Général (SG)</option>
-                  <option value="secretaire_general_adjoint">Secrétaire Général Adjoint</option>
+                  <option value="secretaire_general_adjoint">Secrétaire Général Adjoint / Secrétaire National</option>
                   <option value="tresorier">Trésorier</option>
                   <option value="juge">Juge / Arbitre</option>
                   <option value="interprete">Interprète</option>
                   <option value="staff_medical">Staff Médical</option>
                   <option value="staff_technique">Staff Technique</option>
                 </select>
+              </div>
+              <div class="form-group" id="reg-league-box">
+                <label class="form-label">Ligue d'appartenance (pour Danseurs, Coachs &amp; Membres de Ligue)</label>
+                <input class="form-control" name="league_name" list="reg-leagues-list" placeholder="Ex: Ligue de Kinshasa, Ligue de Lubumbashi..." />
+                <datalist id="reg-leagues-list">
+                  <option value="Ligue de Kinshasa"></option>
+                  <option value="Ligue de Lubumbashi (Haut-Katanga)"></option>
+                  <option value="Ligue de Goma (Nord-Kivu)"></option>
+                  <option value="Ligue de Bukavu (Sud-Kivu)"></option>
+                  <option value="Ligue de Kisangani (Tshopo)"></option>
+                  <option value="Ligue de Matadi (Kongo-Central)"></option>
+                  <option value="Ligue de Mbuji-Mayi (Kasaï-Oriental)"></option>
+                  <option value="Ligue de Kananga (Kasaï-Central)"></option>
+                  <option value="Ligue de Kolwezi (Lualaba)"></option>
+                  <option value="Ligue de Mbandaka (Équateur)"></option>
+                </datalist>
               </div>
               <div class="grid-2">
                 <div class="form-group">
@@ -338,12 +358,16 @@ window.ViewsCore = {
       }
     };
 
-    // Toggle requested_role selector when official category is chosen
+    // Toggle requested_role & league_name selectors based on category
     const regCatSel = document.getElementById('reg-cat-sel');
     const regRoleBox = document.getElementById('reg-role-box');
+    const regLeagueBox = document.getElementById('reg-league-box');
     if (regCatSel && regRoleBox) {
       regCatSel.onchange = () => {
         regRoleBox.classList.toggle('hidden', regCatSel.value === 'danseur');
+        if (regLeagueBox) {
+          regLeagueBox.classList.toggle('hidden', regCatSel.value === 'direction');
+        }
       };
     }
 
@@ -365,6 +389,7 @@ window.ViewsCore = {
             last_name: fd.get('last_name'),
             profile_category: cat,
             requested_role: cat === 'danseur' ? null : fd.get('requested_role'),
+            league_name: cat === 'direction' ? null : ((fd.get('league_name') || '').trim() || null),
             email,
             phone,
             password: fd.get('password'),
@@ -442,15 +467,18 @@ window.ViewsCore = {
       const isOfficial = user.role !== 'danseur';
 
       const isPrivilegedLead = ['president', 'vice_president'].includes(user.role);
+      const isDirectionNational = profile.profile_category === 'direction';
+      const cleanDashFunction = (profile.federation_function || profile.sub_category || t('role_' + user.role))
+        .replace(/\(Compte Privilégié\)/gi, '').replace(/Compte Privilégié/gi, '').trim();
 
       container.innerHTML = `
         ${isPrivilegedLead ? `
           <div class="card" style="background:linear-gradient(135deg, var(--navy-dark) 0%, var(--navy) 100%);color:#FFF;border:1.5px solid var(--gold);">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
               <div>
-                <div style="font-size:0.75rem;color:#FDE68A;font-weight:800;letter-spacing:0.6px;">★ ESPACE PRIVILÉGIÉ PERSONNEL — ${user.role === 'president' ? 'PRÉSIDENCE FECODAS' : 'VICE-PRÉSIDENCE FECODAS'}</div>
+                <div style="font-size:0.75rem;color:#FDE68A;font-weight:800;letter-spacing:0.6px;">★ DIRECTION / BUREAU EXÉCUTIF — ${user.role === 'president' ? 'PRÉSIDENCE FECODAS' : 'VICE-PRÉSIDENCE FECODAS'}</div>
                 <div style="font-size:1.25rem;font-weight:800;margin-top:2px;">${esc(profile.first_name)} ${esc(profile.last_name)} ${profile.official_matricule ? '• ' + esc(profile.official_matricule) : ''}</div>
-                <div style="font-size:0.8rem;color:#CBD5E1;margin-top:2px;">Privilèges complets : validation inscriptions &amp; comptes officiels, validation licences, paiements, compétitions et gestion RBAC.</div>
+                <div style="font-size:0.8rem;color:#CBD5E1;margin-top:2px;">Direction Nationale — Validation des inscriptions, comptes officiels, ligues, licences, paiements et gestion RBAC.</div>
               </div>
               <button class="btn btn-gold btn-sm" onclick="ViewsCore.openChangePasswordModal()">🔐 Mon mot de passe</button>
             </div>
@@ -528,28 +556,39 @@ window.ViewsCore = {
           <div class="card">
             <div class="card-header">
               <div>
-                <div class="card-title">Ma Carte de Licence Fédérale</div>
-                <div class="card-subtitle">${esc(t('cat_' + profile.profile_category))} ${profile.club_name ? '• ' + esc(profile.club_name) : ''}</div>
+                <div class="card-title">${isDirectionNational ? 'Ma Carte de Membre — Direction Nationale' : 'Ma Carte de Licence Fédérale'}</div>
+                <div class="card-subtitle">
+                  ${esc(t('cat_' + profile.profile_category))}
+                  ${!isDirectionNational && profile.league_name ? ' • ' + esc(profile.league_name) : ''}
+                  ${!isDirectionNational && profile.club_name ? ' • ' + esc(profile.club_name) : ''}
+                </div>
               </div>
               ${statusBadge(profile.license_status)}
             </div>
 
-            <div class="license-visual">
+            <div class="license-visual" style="position:relative;overflow:hidden;">
+              <img src="/static/icons/fecodas-stamp-light.png" alt="Cachet FECODAS" style="position:absolute;right:12px;bottom:10px;width:74px;height:74px;opacity:0.85;pointer-events:none;" />
+              <div style="font-size:0.65rem;color:#FDE68A;font-weight:800;letter-spacing:0.5px;border-bottom:1px solid rgba(255,255,255,0.16);padding-bottom:6px;margin-bottom:10px;">
+                RÉPUBLIQUE DÉMOCRATIQUE DU CONGO • MINISTÈRE DES SPORTS ET LOISIRS
+              </div>
               <div style="display:flex;align-items:center;gap:14px;">
                 ${profile.photo_url
                   ? `<img src="${esc(profile.photo_url)}" class="avatar" alt="Photo" />`
                   : `<div class="avatar">${esc((profile.first_name[0] || '') + (profile.last_name[0] || ''))}</div>`}
                 <div>
-                  <div style="font-size:0.75rem;color:#FDE68A;font-weight:700;">FECODAS • WDSF RD CONGO</div>
+                  <div style="font-size:0.75rem;color:#FDE68A;font-weight:700;">FECODAS • WDSF</div>
                   <div style="font-size:1.15rem;font-weight:800;">
                     ${esc(profile.first_name)} ${esc(profile.last_name)}
                     ${profile.athlete_nickname ? `<span style="font-size:0.86rem;color:#FDE68A;font-weight:700;"> « ${esc(profile.athlete_nickname)} »</span>` : ''}
                   </div>
+                  <div style="font-size:0.8rem;color:#E2E8F0;margin-top:2px;"><b>Fonction :</b> ${esc(cleanDashFunction)}</div>
                   <div class="license-num">${esc(profile.license_number || profile.official_matricule || 'LICENCE EN ATTENTE')}</div>
                   ${profile.official_matricule && profile.license_number ? `<div style="font-size:0.78rem;color:#FDE68A;">Matricule Officiel : ${esc(profile.official_matricule)}</div>` : ''}
-                  <div style="font-size:0.78rem;color:#CBD5E1;margin-top:2px;">
-                    ${profile.disciplines.map((d) => d.name).join(', ') || 'Complétez vos disciplines'}
-                  </div>
+                  ${!isDirectionNational ? `
+                    <div style="font-size:0.78rem;color:#CBD5E1;margin-top:2px;">
+                      ${profile.disciplines.map((d) => d.name).join(', ') || 'Complétez vos disciplines'}
+                    </div>
+                  ` : `<div style="font-size:0.76rem;color:#CBD5E1;margin-top:2px;">Direction / Bureau Exécutif National</div>`}
                 </div>
               </div>
             </div>
@@ -861,17 +900,40 @@ window.ViewsCore = {
 
             <div class="grid-3">
               <div class="form-group">
-                <label class="form-label">Fonction exacte (Staff / Direction)</label>
-                <input class="form-control" name="federation_function" value="${esc(profile.federation_function || '')}" ${roAttr} />
+                <label class="form-label">Fonction exacte (affichée sur votre carte de membre) *</label>
+                <input class="form-control" name="federation_function" list="func-list" value="${esc((profile.federation_function || '').replace(/\(Compte Privilégié\)/gi, '').trim())}" placeholder="Ex: Président, Vice-Président, SG, Président de la Ligue, Secrétaire de la Ligue, Coach..." ${roAttr} />
+                <datalist id="func-list">
+                  <option value="Président"></option>
+                  <option value="Vice-Président"></option>
+                  <option value="Secrétaire Général"></option>
+                  <option value="Secrétaire National"></option>
+                  <option value="Trésorier Général"></option>
+                  <option value="Directeur Technique National"></option>
+                  <option value="Président de la Ligue"></option>
+                  <option value="Secrétaire de la Ligue"></option>
+                  <option value="Directeur Technique de la Ligue"></option>
+                  <option value="Coach National"></option>
+                  <option value="Entraîneur / Coach"></option>
+                  <option value="Danseur / Athlète"></option>
+                </datalist>
               </div>
               <div class="form-group">
-                <label class="form-label">Région / Ligue de rattachement</label>
-                <input class="form-control" name="attachment_region" value="${esc(profile.attachment_region || '')}" ${roAttr} />
+                <label class="form-label">Ligue de rattachement (Danseurs, Coachs &amp; Ligues)</label>
+                <input class="form-control" name="league_name" list="leagues-list" value="${esc(profile.league_name || '')}" placeholder="Ex: Ligue de Kinshasa, Ligue de Lubumbashi..." ${roAttr} />
+                <datalist id="leagues-list">
+                  ${(catalog.leagues || [
+                    'Ligue de Kinshasa', 'Ligue de Lubumbashi (Haut-Katanga)', 'Ligue de Goma (Nord-Kivu)',
+                    'Ligue de Bukavu (Sud-Kivu)', 'Ligue de Kisangani (Tshopo)', 'Ligue de Matadi (Kongo-Central)'
+                  ]).map((lg) => `<option value="${esc(lg)}"></option>`).join('')}
+                </datalist>
               </div>
               <div class="form-group">
                 <label class="form-label">Qualifications / Diplômes</label>
                 <input class="form-control" name="qualifications" value="${esc(profile.qualifications || '')}" ${roAttr} />
               </div>
+            </div>
+            <div style="font-size:0.76rem;color:var(--muted);margin-bottom:10px;">
+              ℹ️ <i>Les membres de la <b>Direction Nationale</b> n'ont ni club ni ville de rattachement affichés sur leur carte. Les cartes de membre et licences ont une <b>validité d'1 an</b> (sauf Président, Vice-Président et Secrétaire Général).</i>
             </div>
 
             ${permissions.can_write ? `
@@ -971,7 +1033,8 @@ window.ViewsCore = {
           request_national_license: fd.get('request_national_license') === 'on',
           request_international_license: fd.get('request_international_license') === 'on',
           federation_function: fd.get('federation_function') || null,
-          attachment_region: fd.get('attachment_region') || null,
+          league_name: fd.get('league_name') || null,
+          attachment_region: fd.get('league_name') || null,
           qualifications: fd.get('qualifications') || null
         };
         try {
@@ -1055,18 +1118,18 @@ window.ViewsCore = {
         <div class="card">
           <div class="card-header">
             <div>
-              <div class="card-title">Circuit Officiel de Validation des Licences Athlètes / Danseurs</div>
+              <div class="card-title">Circuit Officiel de Validation des Licences &amp; Cartes (Validité 1 an)</div>
               <div class="card-subtitle">
-                <b>1. DT / DT Adjoint / Coach National</b> → <b>2. Président / Vice-Président / SG</b> → <b>Invitation Paiement (Mail/WhatsApp)</b> → <b>Confirmation Paiement &amp; Envoi Licence</b>
+                <b>1. Président de la Ligue (Ligues) / Directeur Technique (Ligue de Kinshasa) / Coach National</b> → <b>2. SG / Président National / Vice-Président National</b> → <b>Paiement &amp; Envoi Licence</b>
               </div>
             </div>
             ${permissions.can_write ? `<button class="btn btn-gold" id="btn-new-license-app">+ Nouvelle demande de licence ${new Date().getFullYear()}</button>` : ''}
           </div>
           <div class="stepper">
-            <div class="step-pill done"><b>0. Soumission</b><br/>Accusé instantané + Alerte DT, Coach, SG, VP &amp; Président</div>
-            <div class="step-pill active"><b>1. Étape 1 (Sportive)</b><br/>DT / DT Adjoint / Coach National</div>
-            <div class="step-pill"><b>2. Étape 2 (Confirmation)</b><br/>Président / Vice-Président / SG</div>
-            <div class="step-pill"><b>3. Paiement &amp; Licence</b><br/>Mail/WA Paiement → Confirmation → Licence FCD + QR</div>
+            <div class="step-pill done"><b>0. Soumission</b><br/>Accusé instantané + Alerte Ligue, DT, SG, VP &amp; Président</div>
+            <div class="step-pill active"><b>1. Étape 1 (Ligue / Technique)</b><br/>Président de la Ligue / DT (Kinshasa) / Coach National</div>
+            <div class="step-pill"><b>2. Étape 2 (Validation Nationale)</b><br/>SG / Président National / Vice-Président National</div>
+            <div class="step-pill"><b>3. Paiement &amp; Licence (1 an)</b><br/>Mail/WA Paiement → Confirmation → Licence FCD + QR</div>
           </div>
         </div>
 
@@ -1110,19 +1173,19 @@ window.ViewsCore = {
 
                 <div class="stepper" style="margin-top:10px;">
                   <div class="step-pill ${step1Done ? 'done' : (isStep1Pending ? 'active' : '')}">
-                    <b>Étape 1 : DT / DT Adjoint / Coach National</b><br/>
+                    <b>Étape 1 : Président Ligue / DT (Kinshasa) / Coach</b><br/>
                     ${step1Done ? '✓ ' + fmtDateTime(a.dt_validated_at) : 'En attente'}
                     ${a.dt_comment ? `<div style="margin-top:2px;font-style:italic;">"${esc(a.dt_comment)}"</div>` : ''}
                   </div>
                   <div class="step-pill ${step2Done ? 'done' : (isStep2Pending ? 'active' : (a.status === 'rejected' ? 'rejected' : ''))}">
-                    <b>Étape 2 : Président / VP / SG</b><br/>
+                    <b>Étape 2 : SG / Président / Vice-Président</b><br/>
                     ${step2Done ? '✓ ' + fmtDateTime(a.president_validated_at) : (a.status === 'rejected' ? '✗ Refusé' : 'En attente')}
                     ${a.president_comment ? `<div style="margin-top:2px;font-style:italic;">"${esc(a.president_comment)}"</div>` : ''}
                     ${a.rejection_reason ? `<div style="margin-top:2px;color:#991B1B;">Motif : ${esc(a.rejection_reason)}</div>` : ''}
                   </div>
                   <div class="step-pill ${payDone ? 'done' : (isAwaitPay ? 'active' : '')}">
-                    <b>Étape 3 : Paiement &amp; Licence</b><br/>
-                    ${payDone ? '✓ Payé &amp; Licence émise' : (isAwaitPay ? '💳 Mail/WA paiement envoyé (' + (a.license_fee_usd || 35) + '$)' : 'Après Étape 2')}
+                    <b>Étape 3 : Paiement &amp; Licence (1 an)</b><br/>
+                    ${payDone ? '✓ Payé &amp; Licence émise (1 an)' : (isAwaitPay ? '💳 Mail/WA paiement envoyé (' + (a.license_fee_usd || 35) + '$)' : 'Après Étape 2')}
                   </div>
                 </div>
 
@@ -1133,7 +1196,7 @@ window.ViewsCore = {
                     ? `<a class="btn btn-outline btn-sm" href="${API.downloadUrl('/api/members/' + a.profile_id + '/id-document')}" target="_blank">🪪 Voir pièce ID chiffrée</a>` : ''}
 
                   ${permissions.can_validate_step1 && isStep1Pending
-                    ? `<button class="btn btn-royal btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'validate-step1', 'Étape 1 — Validation DT / DT Adjoint / Coach National')">✓ Valider / Refuser (Étape 1)</button>` : ''}
+                    ? `<button class="btn btn-royal btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'validate-step1', 'Étape 1 — Validation Président de la Ligue / DT / Coach National')">✓ Valider / Refuser (Étape 1)</button>` : ''}
 
                   ${permissions.can_validate_step2 && isStep2Pending
                     ? `<button class="btn btn-gold btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'validate-step2', 'Étape 2 — Confirmation Président / Vice-Président / SG (Envoi lien paiement)')">★ Valider Étape 2 &amp; Demander Paiement</button>` : ''}
@@ -1384,12 +1447,14 @@ window.ViewsCore = {
           <div class="auth-card" style="max-width:520px;">
             <div class="auth-header">
               <img src="/static/icons/fecodas-logo.svg" alt="FECODAS" />
-              <h1>Vérification Officielle de Licence</h1>
+              <div style="font-size:0.72rem;font-weight:800;color:var(--navy);letter-spacing:0.4px;margin-top:4px;">${esc(info.country_header || 'RÉPUBLIQUE DÉMOCRATIQUE DU CONGO')}</div>
+              <div style="font-size:0.68rem;font-weight:700;color:var(--muted);">${esc(info.ministry_header || 'MINISTÈRE DES SPORTS ET LOISIRS')}</div>
+              <h1>Vérification Officielle de Carte / Licence</h1>
               <p>Registre National FECODAS • Affilié WDSF</p>
             </div>
             ${info.valid ? `
               <div class="alert alert-success" style="text-align:center;font-weight:800;font-size:1rem;">
-                ✓ LICENCE AUTHENTIQUE &amp; ACTIVE
+                ✓ CARTE / LICENCE AUTHENTIQUE &amp; ACTIVE
               </div>
               <div style="display:flex;gap:14px;align-items:center;margin-bottom:14px;">
                 ${info.photo_url ? `<img src="${esc(info.photo_url)}" class="avatar" />` : `<div class="avatar">FC</div>`}
@@ -1398,16 +1463,18 @@ window.ViewsCore = {
                     ${esc(info.full_name)} ${info.athlete_nickname ? `<span style="color:var(--royal);font-size:0.9rem;">« ${esc(info.athlete_nickname)} »</span>` : ''}
                   </div>
                   <div style="font-weight:800;color:var(--green);">${esc(info.license_number)}</div>
-                  <div style="font-size:0.82rem;color:var(--muted);">${esc(info.club)}</div>
+                  ${!info.is_direction_national && info.club ? `<div style="font-size:0.82rem;color:var(--muted);">${esc(info.club)}${info.league_name ? ' • ' + esc(info.league_name) : ''}</div>` : `<div style="font-size:0.82rem;color:var(--muted);">Direction Nationale FECODAS</div>`}
                 </div>
               </div>
               <div style="font-size:0.88rem;line-height:1.8;background:#F8FAFC;padding:12px;border-radius:10px;">
-                <div><b>Catégorie :</b> ${esc(t('cat_' + info.category))} ${info.sub_category ? '(' + esc(info.sub_category) + ')' : ''}</div>
-                <div><b>Disciplines :</b> ${esc((info.disciplines || []).join(', ') || '—')}</div>
-                <div><b>Niveau :</b> ${esc(info.level || '—')}</div>
-                <div><b>ID WDSF :</b> ${esc(info.wdsf_license_id || '—')}</div>
+                <div><b>Catégorie :</b> ${esc(t('cat_' + info.category))}</div>
+                ${info.function ? `<div><b>Fonction :</b> ${esc(info.function)}</div>` : ''}
+                ${!info.is_direction_national && info.league_name ? `<div><b>Ligue :</b> ${esc(info.league_name)}</div>` : ''}
+                ${!info.is_direction_national && info.disciplines && info.disciplines.length ? `<div><b>Disciplines :</b> ${esc(info.disciplines.join(', '))}</div>` : ''}
+                ${!info.is_direction_national && info.level ? `<div><b>Niveau :</b> ${esc(info.level)}</div>` : ''}
+                ${info.wdsf_license_id ? `<div><b>ID WDSF :</b> ${esc(info.wdsf_license_id)}</div>` : ''}
                 <div><b>Nationalité :</b> ${esc(info.nationality || '—')}</div>
-                <div><b>Valide jusqu'au :</b> ${fmtDate(info.valid_until)}</div>
+                ${!info.no_expiry && info.valid_until ? `<div><b>Validité (1 an) :</b> jusqu'au ${fmtDate(info.valid_until)}</div>` : ''}
               </div>
             ` : `
               <div class="alert alert-danger" style="text-align:center;font-weight:700;">
@@ -1451,6 +1518,12 @@ window.ViewsCore = {
     }
 
     const isOfficial = card.card_type === 'official_member';
+    const isDirectionNational = !!card.is_direction_national || card.category === 'direction';
+    const noExpiry = !!card.no_expiry || ['president', 'vice_president', 'secretaire_general'].includes(card.role);
+    const countryHeader = card.country_header || 'RÉPUBLIQUE DÉMOCRATIQUE DU CONGO';
+    const ministryHeader = card.ministry_header || 'MINISTÈRE DES SPORTS ET LOISIRS';
+    const cleanFunction = (card.function || card.sub_category || t('role_' + card.role))
+      .replace(/\(Compte Privilégié\)/gi, '').replace(/Compte Privilégié/gi, '').trim();
     const titleLabel = isOfficial ? 'CARTE OFFICIELLE DE MEMBRE' : 'LICENCE FÉDÉRALE ATHLÈTE';
     const codeLabel = isOfficial ? 'Matricule Officiel' : 'N° Licence FECODAS';
 
@@ -1458,13 +1531,17 @@ window.ViewsCore = {
       ${fromCache ? `<div class="alert alert-warn">📴 Mode hors-ligne : affichage de votre carte enregistrée en mémoire locale du téléphone.</div>` : ''}
 
       <div style="max-width:460px;margin:0 auto;">
-        <div class="license-visual" id="mobile-wallet-card" style="padding:22px;box-shadow:var(--shadow-lg);">
-          <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid rgba(255,255,255,0.18);padding-bottom:10px;margin-bottom:14px;">
+        <div class="license-visual" id="mobile-wallet-card" style="padding:20px;box-shadow:var(--shadow-lg);">
+          <div style="text-align:center;border-bottom:1px solid rgba(255,255,255,0.22);padding-bottom:8px;margin-bottom:10px;">
+            <div style="font-size:0.7rem;color:#FDE68A;font-weight:800;letter-spacing:0.7px;">${esc(countryHeader)}</div>
+            <div style="font-size:0.66rem;color:#FFFFFF;font-weight:700;letter-spacing:0.5px;margin-top:1px;">${esc(ministryHeader)}</div>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid rgba(255,255,255,0.16);padding-bottom:10px;margin-bottom:14px;">
             <div style="display:flex;align-items:center;gap:10px;">
               <img src="/static/icons/fecodas-logo.svg" style="width:36px;height:36px;border-radius:8px;" alt="FECODAS" />
               <div>
                 <div style="font-size:0.72rem;color:#FDE68A;font-weight:800;letter-spacing:0.6px;">${titleLabel}</div>
-                <div style="font-size:0.7rem;color:#CBD5E1;">FECODAS • WDSF RD CONGO</div>
+                <div style="font-size:0.68rem;color:#CBD5E1;">FECODAS • Affiliée WDSF</div>
               </div>
             </div>
             <span class="badge ${card.license_status === 'approved' || card.official_matricule ? 'badge-green' : 'badge-gold'}">
@@ -1479,8 +1556,8 @@ window.ViewsCore = {
             <div style="min-width:0;">
               <div style="font-size:1.15rem;font-weight:800;line-height:1.2;">${esc(card.full_name)}</div>
               ${card.athlete_nickname ? `<div style="color:#FDE68A;font-weight:700;font-size:0.9rem;margin-top:2px;">« ${esc(card.athlete_nickname)} »</div>` : ''}
-              <div style="font-size:0.78rem;color:#CBD5E1;margin-top:4px;">${esc(t('cat_' + card.category))}${card.sub_category ? ' • ' + esc(card.sub_category) : ''}</div>
-              ${card.function ? `<div style="font-size:0.76rem;color:#E2E8F0;margin-top:2px;">${esc(card.function)}</div>` : ''}
+              <div style="font-size:0.78rem;color:#CBD5E1;margin-top:4px;">${esc(t('cat_' + card.category))}</div>
+              <div style="font-size:0.82rem;color:#FDE68A;font-weight:700;margin-top:3px;">Fonction : ${esc(cleanFunction)}</div>
             </div>
           </div>
 
@@ -1491,17 +1568,25 @@ window.ViewsCore = {
             ${card.wdsf_license_id ? `<div style="font-size:0.76rem;color:#E2E8F0;">ID WDSF : ${esc(card.wdsf_license_id)}</div>` : ''}
           </div>
 
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:14px;">
-            <div style="font-size:0.78rem;color:#E2E8F0;line-height:1.6;">
-              <div><b>Club :</b> ${esc(card.club)}</div>
-              <div><b>Ville :</b> ${esc(card.city)}</div>
-              <div><b>Disciplines :</b> ${esc((card.disciplines || []).join(', ') || '—')}</div>
-              <div><b>Valide jusqu'au :</b> ${fmtDate(card.valid_until)}</div>
-              ${isOfficial ? `<div><b>Habilitation :</b> ${card.validator_approved ? '✓ Validateur habilité' : '⏳ Non habilité'}</div>` : ''}
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:14px;">
+            <div style="font-size:0.78rem;color:#E2E8F0;line-height:1.65;flex:1;min-width:0;">
+              ${isDirectionNational ? `
+                <div><b>Instance :</b> Direction Nationale FECODAS</div>
+              ` : `
+                ${card.league_name ? `<div><b>Ligue :</b> ${esc(card.league_name)}</div>` : ''}
+                ${card.club ? `<div><b>Club :</b> ${esc(card.club)}</div>` : ''}
+                ${card.city ? `<div><b>Ville :</b> ${esc(card.city)}</div>` : ''}
+                ${(card.disciplines && card.disciplines.length) ? `<div><b>Disciplines :</b> ${esc(card.disciplines.join(', '))}</div>` : ''}
+              `}
+              ${!noExpiry && card.valid_until ? `<div><b>Validité (1 an) :</b> jusqu'au ${fmtDate(card.valid_until)}</div>` : ''}
+              ${isOfficial && !isDirectionNational ? `<div><b>Validation :</b> ${card.validator_approved ? '✓ Compte validé' : '⏳ En attente'}</div>` : ''}
             </div>
-            <div style="background:#FFF;padding:6px;border-radius:10px;flex-shrink:0;text-align:center;">
-              <img id="mobile-card-qr" src="${card.qr_data_uri}" style="width:94px;height:94px;display:block;" alt="QR Code" />
-              <div style="color:var(--navy);font-size:0.62rem;font-weight:800;margin-top:2px;">SCANNER QR</div>
+            <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+              <img src="/static/icons/fecodas-stamp-light.png" alt="Cachet Officiel FECODAS" style="width:78px;height:78px;object-fit:contain;opacity:0.92;filter:drop-shadow(0 2px 4px rgba(0,0,0,0.35));" />
+              <div style="background:#FFF;padding:6px;border-radius:10px;text-align:center;">
+                <img id="mobile-card-qr" src="${card.qr_data_uri}" style="width:88px;height:88px;display:block;" alt="QR Code" />
+                <div style="color:var(--navy);font-size:0.6rem;font-weight:800;margin-top:2px;">SCANNER QR</div>
+              </div>
             </div>
           </div>
         </div>
@@ -1527,15 +1612,15 @@ window.ViewsCore = {
     document.getElementById('btn-save-card-png').onclick = () => {
       const c = document.createElement('canvas');
       c.width = 960;
-      c.height = 600;
+      c.height = 640;
       const ctx = c.getContext('2d');
 
-      const grad = ctx.createLinearGradient(0, 0, 960, 600);
+      const grad = ctx.createLinearGradient(0, 0, 960, 640);
       grad.addColorStop(0, '#061742');
       grad.addColorStop(0.65, '#0A2463');
       grad.addColorStop(1, '#1E40AF');
       ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, 960, 600);
+      ctx.fillRect(0, 0, 960, 640);
 
       // Gold & red trim
       ctx.fillStyle = '#E8A317';
@@ -1543,61 +1628,91 @@ window.ViewsCore = {
       ctx.fillStyle = '#D62839';
       ctx.fillRect(0, 14, 960, 6);
 
+      // Official DRC & Ministry Header
       ctx.fillStyle = '#FDE68A';
-      ctx.font = 'bold 24px Arial';
-      ctx.fillText(titleLabel, 44, 68);
+      ctx.font = 'bold 20px Arial';
+      ctx.fillText(countryHeader, 44, 52);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = 'bold 17px Arial';
+      ctx.fillText(ministryHeader, 44, 76);
+
+      ctx.fillStyle = '#FDE68A';
+      ctx.font = 'bold 23px Arial';
+      ctx.fillText(titleLabel, 44, 114);
       ctx.fillStyle = '#CBD5E1';
-      ctx.font = '18px Arial';
-      ctx.fillText('FECODAS — Fédération Congolaise de Danses Sportives (WDSF)', 44, 98);
+      ctx.font = '17px Arial';
+      ctx.fillText('FECODAS — Fédération Congolaise de Danses Sportives (WDSF)', 44, 140);
 
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = 'bold 40px Arial';
-      ctx.fillText(card.full_name.toUpperCase(), 44, 175);
+      ctx.font = 'bold 38px Arial';
+      ctx.fillText(card.full_name.toUpperCase(), 44, 200);
       if (card.athlete_nickname) {
         ctx.fillStyle = '#FDE68A';
-        ctx.font = 'bold 26px Arial';
-        ctx.fillText(`« ${card.athlete_nickname} »`, 44, 212);
+        ctx.font = 'bold 24px Arial';
+        ctx.fillText(`« ${card.athlete_nickname} »`, 44, 232);
       }
 
       ctx.fillStyle = 'rgba(255,255,255,0.12)';
-      ctx.fillRect(44, 238, 600, 92);
+      ctx.fillRect(44, 254, 600, 90);
       ctx.fillStyle = '#CBD5E1';
       ctx.font = 'bold 16px Arial';
-      ctx.fillText(codeLabel.toUpperCase(), 62, 268);
+      ctx.fillText(codeLabel.toUpperCase(), 62, 282);
       ctx.fillStyle = '#FDE68A';
-      ctx.font = 'bold 30px Arial';
-      ctx.fillText(card.card_code, 62, 308);
+      ctx.font = 'bold 28px Arial';
+      ctx.fillText(card.card_code, 62, 322);
 
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = '21px Arial';
+      ctx.font = '20px Arial';
       const lines = [
-        `Catégorie : ${t('cat_' + card.category)} ${card.sub_category ? '(' + card.sub_category + ')' : ''}`,
-        `Club : ${card.club}`,
-        `Ville : ${card.city}  •  Nationalité : ${card.nationality || 'RDC'}`,
-        `Disciplines : ${(card.disciplines || []).join(', ') || '—'}`,
-        `Valide jusqu'au : ${fmtDate(card.valid_until)}`
+        `Catégorie : ${t('cat_' + card.category)}`,
+        `Fonction : ${cleanFunction}`
       ];
-      lines.forEach((ln, idx) => ctx.fillText(ln.slice(0, 56), 44, 378 + idx * 36));
+      if (isDirectionNational) {
+        lines.push('Instance : Direction Nationale FECODAS');
+      } else {
+        if (card.league_name) lines.push(`Ligue : ${card.league_name}`);
+        if (card.club) lines.push(`Club : ${card.club}`);
+        if (card.city) lines.push(`Ville : ${card.city}`);
+        if (card.disciplines && card.disciplines.length) {
+          lines.push(`Disciplines : ${card.disciplines.join(', ')}`);
+        }
+      }
+      if (!noExpiry && card.valid_until) {
+        lines.push(`Validité (1 an) : jusqu'au ${fmtDate(card.valid_until)}`);
+      }
+      lines.forEach((ln, idx) => ctx.fillText(ln.slice(0, 58), 44, 386 + idx * 34));
 
       ctx.fillStyle = '#94A3B8';
       ctx.font = '15px Arial';
-      ctx.fillText('Contact officiel : contact.fecodas@gmail.com  •  Vérification QR officielle FECODAS', 44, 572);
+      ctx.fillText('Contact officiel : contact.fecodas@gmail.com  •  Vérification QR officielle FECODAS', 44, 612);
 
-      // Draw QR code from inline data URI
-      const qrImg = new Image();
-      qrImg.onload = () => {
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(686, 238, 230, 260);
-        ctx.drawImage(qrImg, 701, 250, 200, 200);
-        ctx.fillStyle = '#0A2463';
-        ctx.font = 'bold 17px Arial';
-        ctx.fillText('SCANNER POUR VÉRIFIER', 700, 480);
-
+      // Draw QR code + Official FECODAS Stamp
+      const finishDownload = () => {
         const link = document.createElement('a');
         link.download = `Carte_FECODAS_${card.card_code.replace(/\//g, '_')}.png`;
         link.href = c.toDataURL('image/png');
         link.click();
-        showToast('Carte enregistrée en image PNG !', 'success');
+        showToast('Carte officielle avec cachet FECODAS enregistrée en PNG !', 'success');
+      };
+      const qrImg = new Image();
+      qrImg.onload = () => {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(706, 254, 210, 240);
+        ctx.drawImage(qrImg, 721, 266, 180, 180);
+        ctx.fillStyle = '#0A2463';
+        ctx.font = 'bold 15px Arial';
+        ctx.fillText('SCANNER POUR VÉRIFIER', 718, 476);
+
+        const stampImg = new Image();
+        stampImg.onload = () => {
+          ctx.save();
+          ctx.globalAlpha = 0.92;
+          ctx.drawImage(stampImg, 730, 42, 175, 175);
+          ctx.restore();
+          finishDownload();
+        };
+        stampImg.onerror = finishDownload;
+        stampImg.src = '/static/icons/fecodas-stamp-light.png';
       };
       qrImg.src = card.qr_data_uri;
     };

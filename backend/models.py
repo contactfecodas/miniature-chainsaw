@@ -140,7 +140,8 @@ class MemberProfile(Base):
     request_national_license = Column(Boolean, default=True, nullable=False)
     request_international_license = Column(Boolean, default=False, nullable=False)
 
-    # Institutionnel (Staff Technique & Direction)
+    # Institutionnel (Staff Technique, Médical, Ligues & Direction)
+    league_name = Column(String(120), nullable=True)  # Ex: Ligue de Kinshasa, Ligue de Lubumbashi, Ligue de Goma...
     federation_function = Column(String(120), nullable=True)
     attachment_region = Column(String(120), nullable=True)
     qualifications = Column(Text, nullable=True)

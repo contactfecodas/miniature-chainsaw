@@ -56,6 +56,7 @@ def serialize_user_session(user: User, db: Session) -> dict:
             "entraineur", "coach_national", "coach_adjoint",
             "directeur_technique", "directeur_technique_adjoint",
             "secretaire_general", "secretaire_general_adjoint",
+            "president_ligue", "secretaire_ligue", "dt_ligue",
             "tresorier", "president", "vice_president",
             "observateur", "staff_medical", "interprete", "juge", "staff_technique",
         ),
@@ -63,9 +64,14 @@ def serialize_user_session(user: User, db: Session) -> dict:
             "president", "vice_president",
             "secretaire_general", "secretaire_general_adjoint",
             "directeur_technique", "directeur_technique_adjoint",
+            "president_ligue", "dt_ligue",
             "coach_national", "entraineur", "coach_adjoint",
         ),
-        "can_validate_step1": is_write and is_validator_ok and user.role in ("directeur_technique", "directeur_technique_adjoint", "coach_national", "president", "vice_president"),
+        "can_validate_step1": is_write and is_validator_ok and user.role in (
+            "president_ligue", "dt_ligue",
+            "directeur_technique", "directeur_technique_adjoint", "coach_national",
+            "president", "vice_president",
+        ),
         "can_validate_step2": is_write and is_validator_ok and user.role in ("president", "vice_president", "secretaire_general"),
         "can_confirm_payment": is_write and is_validator_ok and user.role in ("tresorier", "president", "vice_president", "secretaire_general"),
         "can_validate_coach": is_write and is_validator_ok and user.role in ("directeur_technique", "directeur_technique_adjoint", "coach_national", "president", "vice_president"),
@@ -114,6 +120,8 @@ def serialize_user_session(user: User, db: Session) -> dict:
             "notification_channel": p.notification_channel,
             "club_id": p.club_id,
             "club_name": p.club.name if p.club else None,
+            "league_name": p.league_name,
+            "federation_function": p.federation_function,
             "disciplines": [{"id": d.id, "code": d.code, "name": d.name} for d in (p.disciplines or [])],
         } if p else None,
         "permissions": permissions,
@@ -165,6 +173,7 @@ def register(payload: RegisterRequest, request: Request, db: Session = Depends(g
     allowed_requested = (
         "secretaire_general", "secretaire_general_adjoint",
         "directeur_technique", "directeur_technique_adjoint",
+        "president_ligue", "secretaire_ligue", "dt_ligue",
         "coach_national", "coach_adjoint", "entraineur",
         "interprete", "juge", "staff_medical", "tresorier", "staff_technique", "observateur",
     )
@@ -189,15 +198,34 @@ def register(payload: RegisterRequest, request: Request, db: Session = Depends(g
     db.add(user)
     db.flush()
 
+    role_function_labels = {
+        "secretaire_general": "Secrétaire Général National",
+        "secretaire_general_adjoint": "Secrétaire Général Adjoint",
+        "directeur_technique": "Directeur Technique National",
+        "directeur_technique_adjoint": "Directeur Technique Adjoint",
+        "president_ligue": f"Président de la {payload.league_name}" if payload.league_name else "Président de la Ligue",
+        "secretaire_ligue": f"Secrétaire de la {payload.league_name}" if payload.league_name else "Secrétaire de la Ligue",
+        "dt_ligue": f"Directeur Technique de la {payload.league_name}" if payload.league_name else "Directeur Technique de la Ligue",
+        "coach_national": "Coach National",
+        "coach_adjoint": "Coach Adjoint",
+        "entraineur": "Entraîneur / Coach",
+        "tresorier": "Trésorier Général",
+        "juge": "Juge / Arbitre",
+        "interprete": "Interprète Officiel",
+        "staff_medical": "Staff Médical",
+        "staff_technique": "Staff Technique",
+    }
     profile = MemberProfile(
         user_id=user.id,
         profile_category=category,
-        sub_category=payload.sub_category or ("Athlète" if category == "danseur" else (req_role or "Officiel")),
+        sub_category=payload.sub_category or ("Athlète" if category == "danseur" else role_function_labels.get(req_role, req_role or "Officiel")),
         first_name=payload.first_name.strip(),
         last_name=payload.last_name.strip(),
         email=email,
         phone_primary=phone,
         whatsapp_number=phone,
+        league_name=payload.league_name.strip() if payload.league_name else None,
+        federation_function=role_function_labels.get(req_role) if is_official_request else None,
         notification_channel="both" if (email and phone) else ("email" if email else "whatsapp"),
     )
     db.add(profile)

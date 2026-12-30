@@ -1,6 +1,6 @@
 import csv
 import io
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
@@ -37,16 +37,31 @@ from backend.services.storage import (
 
 router = APIRouter(prefix="/api/members", tags=["Profils & Membres"])
 
+DEFAULT_LEAGUES = [
+    "Ligue de Kinshasa",
+    "Ligue de Lubumbashi (Haut-Katanga)",
+    "Ligue de Goma (Nord-Kivu)",
+    "Ligue de Bukavu (Sud-Kivu)",
+    "Ligue de Kisangani (Tshopo)",
+    "Ligue de Matadi (Kongo-Central)",
+    "Ligue de Mbuji-Mayi (Kasaï-Oriental)",
+    "Ligue de Kolwezi (Lualaba)",
+]
+
 CATEGORY_TAXONOMY = {
     "danseur": {
         "label": "Danseurs / Athlètes",
         "sub_categories": ["Athlète", "Solo", "Couple / Duo", "Équipe / Crew"],
     },
     "staff_technique": {
-        "label": "Staff Technique & Officiels",
+        "label": "Staff Technique, Officiels & Ligues",
         "sub_categories": [
-            "Directeur Technique",
+            "Directeur Technique National",
             "Directeur Technique Adjoint",
+            "Directeur Technique de la Ligue",
+            "Président de la Ligue",
+            "Secrétaire de la Ligue",
+            "Trésorier de la Ligue",
             "Coach National",
             "Coach",
             "Coach Adjoint",
@@ -88,6 +103,9 @@ VALID_ROLES = (
     "entraineur",
     "coach_national",
     "coach_adjoint",
+    "president_ligue",
+    "secretaire_ligue",
+    "dt_ligue",
     "directeur_technique",
     "directeur_technique_adjoint",
     "secretaire_general",
@@ -149,6 +167,7 @@ def serialize_profile(p: MemberProfile, include_full_id: bool = False) -> dict:
         "wdsf_license_id": p.wdsf_license_id,
         "request_national_license": p.request_national_license,
         "request_international_license": p.request_international_license,
+        "league_name": p.league_name,
         "federation_function": p.federation_function,
         "attachment_region": p.attachment_region,
         "qualifications": p.qualifications,
@@ -169,6 +188,7 @@ def get_catalog(db: Session = Depends(get_db)):
     return {
         "categories": CATEGORY_TAXONOMY,
         "roles": list(VALID_ROLES),
+        "leagues": DEFAULT_LEAGUES,
         "levels": ["Débutant", "Intermédiaire", "Avancé", "Élite / National", "International"],
         "clubs": [
             {
@@ -269,7 +289,7 @@ def update_my_profile(
         "notification_channel", "facebook_handle", "tiktok_handle", "instagram_handle",
         "club_id", "level", "national_ranking", "ranking_year", "international_selection",
         "wdsf_license_id", "request_national_license", "request_international_license",
-        "federation_function", "attachment_region", "qualifications",
+        "league_name", "federation_function", "attachment_region", "qualifications",
     )
     for field in simple_fields:
         if field in data:
@@ -355,6 +375,17 @@ def _apply_member_visibility_scope(query, user: User):
     if user.role == "danseur":
         return query.filter(MemberProfile.user_id == user.id)
 
+    if user.role in ("president_ligue", "secretaire_ligue", "dt_ligue"):
+        my_league = user.profile.league_name if user.profile else None
+        if my_league:
+            return query.filter(
+                ((MemberProfile.league_name == my_league) & (MemberProfile.profile_category != "direction"))
+                | (MemberProfile.user_id == user.id)
+            )
+        return query.filter(
+            (MemberProfile.profile_category == "danseur") | (MemberProfile.user_id == user.id)
+        )
+
     if user.role in (
         "entraineur", "coach_national", "coach_adjoint",
         "directeur_technique", "directeur_technique_adjoint",
@@ -387,6 +418,11 @@ def _can_view_profile(user: User, target: MemberProfile) -> bool:
     target_role = target.user.role if target.user else "danseur"
     if user.role in ("secretaire_general", "secretaire_general_adjoint", "tresorier", "observateur", "interprete"):
         return target_role not in ("president", "vice_president")
+    if user.role in ("president_ligue", "secretaire_ligue", "dt_ligue"):
+        my_league = user.profile.league_name if user.profile else None
+        if target.profile_category == "direction":
+            return False
+        return (not my_league) or (target.league_name == my_league)
     if user.role in ("entraineur", "coach_national", "coach_adjoint", "directeur_technique", "directeur_technique_adjoint", "staff_medical"):
         return target.profile_category == "danseur"
     return False
@@ -605,6 +641,14 @@ def approve_validator(
                 else ("direction" if target.role in ("president", "vice_president", "secretaire_general", "secretaire_general_adjoint", "tresorier", "observateur") else "staff_technique")
             )
         target.profile.license_status = "approved"
+        # Validity rule: President, Vice-President & SG National have NO expiration duration; all others = 1 year
+        if target.role in ("president", "vice_president", "secretaire_general"):
+            target.profile.license_valid_until = None
+            if target.profile.profile_category == "direction":
+                target.profile.club_id = None
+                target.profile.residence_city = None
+        else:
+            target.profile.license_valid_until = date.today() + timedelta(days=365)
         matricule = ensure_official_matricule(db, target.profile)
 
     if target.profile:
@@ -652,7 +696,7 @@ MEMBER_EXPORT_HEADERS = [
     "Facebook", "TikTok", "Instagram",
     "Club / Groupe", "Discipline(s)", "Niveau", "Classement National", "Année Classement",
     "Sélection Internationale", "ID WDSF", "Licence Nationale", "Licence Internationale WDSF",
-    "Fonction Fédérale", "Région Rattachement", "Qualifications / Diplômes", "Dernière MAJ",
+    "Ligue", "Fonction Fédérale", "Région Rattachement", "Qualifications / Diplômes", "Dernière MAJ",
 ]
 
 
@@ -700,6 +744,7 @@ def _profile_to_export_row(p: MemberProfile, full_id: bool) -> list:
         p.wdsf_license_id or "",
         "Oui" if p.request_national_license else "Non",
         "Oui" if p.request_international_license else "Non",
+        p.league_name or "",
         p.federation_function or "",
         p.attachment_region or "",
         p.qualifications or "",

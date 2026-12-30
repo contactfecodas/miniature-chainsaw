@@ -15,6 +15,7 @@ class RegisterRequest(BaseModel):
     profile_category: str = Field(default="danseur")  # danseur | staff_technique | staff_medical | direction
     sub_category: Optional[str] = None
     requested_role: Optional[str] = None  # For official registrations awaiting President/VP approval
+    league_name: Optional[str] = None  # Ex: Ligue de Kinshasa, Ligue de Lubumbashi...
     preferred_language: str = Field(default="fr")
 
     @model_validator(mode="after")
@@ -98,6 +99,7 @@ class ProfileUpdateRequest(BaseModel):
     request_national_license: Optional[bool] = None
     request_international_license: Optional[bool] = None
 
+    league_name: Optional[str] = None
     federation_function: Optional[str] = None
     attachment_region: Optional[str] = None
     qualifications: Optional[str] = None
@@ -247,7 +249,14 @@ class FederationSettingsUpdateRequest(BaseModel):
     license_fee_usd: Optional[float] = None
     annual_membership_fee_usd: Optional[float] = None
     bank_name: Optional[str] = None
+    bank_holder: Optional[str] = None
+    bank_address: Optional[str] = None
+    bank_account: Optional[str] = None
     bank_iban: Optional[str] = None
+    bank_swift: Optional[str] = None
+    bank_corresp_usd: Optional[str] = None
+    bank_corresp_eur: Optional[str] = None
+    bank_online_url: Optional[str] = None
     mpesa_merchant: Optional[str] = None
     airtel_merchant: Optional[str] = None
     orange_merchant: Optional[str] = None

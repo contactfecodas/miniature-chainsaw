@@ -16,7 +16,7 @@ from backend.schemas import ExpenseCreateRequest, PaymentCreateRequest, PaymentV
 from backend.security import get_current_user, normalize_phone, require_roles, require_write_access
 from backend.seed import get_setting
 from backend.services.notifications import notify_member
-from backend.services.pdf_generator import generate_finance_report_pdf, generate_receipt_pdf
+from backend.services.pdf_generator import generate_finance_report_pdf, generate_receipt_pdf, generate_rib_pdf
 from backend.services.storage import save_compressed_image
 
 router = APIRouter(prefix="/api/finance", tags=["Paiements & Comptabilité"])
@@ -115,17 +115,42 @@ def _compute_summary(db: Session) -> dict:
 
 @router.get("/payment-info")
 def get_payment_info(db: Session = Depends(get_db)):
+    bank_info = {
+        "bank_name": get_setting(db, "bank_name", settings.PAYMENT_BANK_NAME),
+        "bank_holder": get_setting(db, "bank_holder", settings.PAYMENT_BANK_HOLDER),
+        "bank_address": get_setting(db, "bank_address", settings.PAYMENT_BANK_ADDRESS),
+        "bank_account": get_setting(db, "bank_account", settings.PAYMENT_BANK_ACCOUNT),
+        "bank_iban": get_setting(db, "bank_iban", settings.PAYMENT_BANK_IBAN),
+        "bank_swift": get_setting(db, "bank_swift", settings.PAYMENT_BANK_SWIFT),
+        "bank_corresp_usd": get_setting(db, "bank_corresp_usd", settings.PAYMENT_BANK_CORRESP_USD),
+        "bank_corresp_eur": get_setting(db, "bank_corresp_eur", settings.PAYMENT_BANK_CORRESP_EUR),
+        "bank_online_url": get_setting(db, "bank_online_url", settings.PAYMENT_BANK_ONLINE_URL),
+        "currency": "USD",
+        "rib_pdf_url": "/api/finance/rib/pdf",
+    }
     return {
         "license_fee_usd": float(get_setting(db, "license_fee_usd", "35")),
         "annual_membership_fee_usd": float(get_setting(db, "annual_membership_fee_usd", "50")),
-        "bank_name": get_setting(db, "bank_name", settings.PAYMENT_BANK_NAME),
-        "bank_iban": get_setting(db, "bank_iban", settings.PAYMENT_BANK_IBAN),
+        **bank_info,
+        "bank": bank_info,
         "mobile_money": {
             "mpesa": get_setting(db, "mpesa_merchant", settings.PAYMENT_MPESA_MERCHANT),
             "airtel_money": get_setting(db, "airtel_merchant", settings.PAYMENT_AIRTEL_MERCHANT),
             "orange_money": get_setting(db, "orange_merchant", settings.PAYMENT_ORANGE_MERCHANT),
         },
     }
+
+
+@router.get("/rib/pdf")
+def download_official_rib_pdf(db: Session = Depends(get_db)):
+    """Public/authenticated official FECODAS EquityBCDC Bank RIB PDF for bank transfers."""
+    info = get_payment_info(db)
+    pdf_bytes = generate_rib_pdf(info["bank"])
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="FECODAS_RIB_EquityBCDC.pdf"'},
+    )
 
 
 @router.get("/dashboard")

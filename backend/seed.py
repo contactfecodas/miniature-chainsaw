@@ -67,8 +67,15 @@ def seed_database(db: Session) -> None:
         "require_sg_step": ("false", "Circuit séquentiel : Étape 1 (DT / DT Adjoint / Coach National) → Étape 2 (Président / VP / SG) → Paiement"),
         "license_fee_usd": ("35", "Tarif annuel de la licence fédérale FECODAS (USD)"),
         "annual_membership_fee_usd": ("50", "Cotisation annuelle membre/club FECODAS (USD)"),
-        "bank_name": (settings.PAYMENT_BANK_NAME, "Banque de la FECODAS"),
-        "bank_iban": (settings.PAYMENT_BANK_IBAN, "RIB / Compte bancaire fédéral"),
+        "bank_name": (settings.PAYMENT_BANK_NAME, "Banque officielle de la FECODAS (EquityBCDC)"),
+        "bank_holder": (settings.PAYMENT_BANK_HOLDER, "Titulaire du compte bancaire"),
+        "bank_address": (settings.PAYMENT_BANK_ADDRESS, "Adresse de l'agence bancaire"),
+        "bank_account": (settings.PAYMENT_BANK_ACCOUNT, "Numéro de compte courant USD"),
+        "bank_iban": (settings.PAYMENT_BANK_IBAN, "RIB / Compte bancaire fédéral (USD)"),
+        "bank_swift": (settings.PAYMENT_BANK_SWIFT, "Code SWIFT / BIC"),
+        "bank_corresp_usd": (settings.PAYMENT_BANK_CORRESP_USD, "Banque correspondante USD"),
+        "bank_corresp_eur": (settings.PAYMENT_BANK_CORRESP_EUR, "Banque correspondante EUR / ZAR / GBP / CHF"),
+        "bank_online_url": (settings.PAYMENT_BANK_ONLINE_URL, "Portail en ligne EquityBCDC"),
         "mpesa_merchant": (settings.PAYMENT_MPESA_MERCHANT, "Numéro marchand M-Pesa RDC"),
         "airtel_merchant": (settings.PAYMENT_AIRTEL_MERCHANT, "Numéro marchand Airtel Money RDC"),
         "orange_merchant": (settings.PAYMENT_ORANGE_MERCHANT, "Numéro marchand Orange Money RDC"),
@@ -78,8 +85,13 @@ def seed_database(db: Session) -> None:
         "google_client_id": (settings.GOOGLE_CLIENT_ID, "Client ID Google OAuth 2.0"),
     }
     for k, (val, desc) in default_settings.items():
-        if not db.query(FederationSetting).filter(FederationSetting.key == k).first():
+        row = db.query(FederationSetting).filter(FederationSetting.key == k).first()
+        if not row:
             db.add(FederationSetting(key=k, value=val, description=desc))
+        elif k == "bank_name" and "Rawbank" in (row.value or ""):
+            row.value = settings.PAYMENT_BANK_NAME
+        elif k == "bank_iban" and "0510 0010 0123" in (row.value or ""):
+            row.value = settings.PAYMENT_BANK_IBAN
 
     # 2. Official Disciplines
     for code, name, cat, desc in DEFAULT_DISCIPLINES:
@@ -135,30 +147,40 @@ def seed_database(db: Session) -> None:
             first_name=first_name,
             last_name=last_name,
             nationality="Congolaise (RDC)",
-            residence_city="Kinshasa",
+            residence_city=None,  # Direction Nationale: pas de ville ni club de rattachement
             email=email,
             phone_primary=phone,
             whatsapp_number=phone,
             notification_channel="both",
-            club_id=direct_club.id if direct_club else None,
+            club_id=None,
             federation_function=function,
-            attachment_region="National / International",
+            attachment_region="Direction Nationale — RDC",
             official_matricule=matricule,
             license_status="approved",
-            license_valid_until=date(2026, 12, 31),
+            license_valid_until=None,  # Président, Vice-Président & SG: pas de durée de validité
         ))
         return u
 
     u_pres = ensure_privileged_account(
         settings.PRESIDENT_EMAIL, settings.PRESIDENT_PHONE, "president",
         "Président", "Guissy", "MUANGA",
-        "Président National FECODAS (Compte Privilégié)", "FCD-MAT-0001",
+        "Président National", "FCD-MAT-0001",
     )
     ensure_privileged_account(
         settings.VICE_PRESIDENT_EMAIL, settings.VICE_PRESIDENT_PHONE, "vice_president",
         "Vice-Président", "Théo", "MATETA",
-        "Vice-Président National FECODAS (Compte Privilégié)", "FCD-MAT-0002",
+        "Vice-Président National", "FCD-MAT-0002",
     )
+
+    # Clean up any legacy "(Compte Privilégié)" text or club/city/validity on President/VP/SG accounts
+    for top_u in db.query(User).filter(User.role.in_(["president", "vice_president", "secretaire_general"])).all():
+        if top_u.profile:
+            if top_u.profile.federation_function and "Privilégié" in top_u.profile.federation_function:
+                top_u.profile.federation_function = "Président National" if top_u.role == "president" else ("Vice-Président National" if top_u.role == "vice_president" else "Secrétaire Général")
+            if top_u.profile.profile_category == "direction":
+                top_u.profile.club_id = None
+                top_u.profile.residence_city = None
+            top_u.profile.license_valid_until = None
 
     # 6. Official FECODAS / WDSF calendar skeleton if empty
     if db.query(Event).count() == 0:

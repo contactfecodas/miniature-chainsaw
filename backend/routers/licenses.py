@@ -1,7 +1,7 @@
 import base64
 import io
 import urllib.parse
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import List, Optional
 
@@ -62,7 +62,8 @@ def serialize_application(app: LicenseApplication, db: Session, include_tokens: 
         "athlete_nickname": p.athlete_nickname if p else None,
         "member_category": p.profile_category if p else None,
         "member_sub_category": p.sub_category if p else None,
-        "member_club": p.club.name if (p and p.club) else "FECODAS Direct",
+        "member_club": p.club.name if (p and p.club) else ("Direction Nationale" if (p and p.profile_category == "direction") else "FECODAS Direct"),
+        "member_league": p.league_name if p else None,
         "member_disciplines": [d.name for d in (p.disciplines or [])] if p else [],
         "member_level": p.level if p else None,
         "member_email": (p.email or (p.user.email if p.user else None)) if p else None,
@@ -136,7 +137,11 @@ def _send_payment_request_to_athlete(db: Session, app: LicenseApplication, profi
     """After Step 2 approval, invites the athlete via Email and/or WhatsApp to complete payment."""
     fee = get_setting(db, "license_fee_usd", "35")
     bank_name = get_setting(db, "bank_name", settings.PAYMENT_BANK_NAME)
-    bank_iban = get_setting(db, "bank_iban", settings.PAYMENT_BANK_IBAN)
+    bank_holder = get_setting(db, "bank_holder", settings.PAYMENT_BANK_HOLDER)
+    bank_account = get_setting(db, "bank_account", settings.PAYMENT_BANK_ACCOUNT)
+    bank_swift = get_setting(db, "bank_swift", settings.PAYMENT_BANK_SWIFT)
+    bank_corresp_usd = get_setting(db, "bank_corresp_usd", settings.PAYMENT_BANK_CORRESP_USD)
+    bank_corresp_eur = get_setting(db, "bank_corresp_eur", settings.PAYMENT_BANK_CORRESP_EUR)
     mpesa = get_setting(db, "mpesa_merchant", settings.PAYMENT_MPESA_MERCHANT)
     airtel = get_setting(db, "airtel_merchant", settings.PAYMENT_AIRTEL_MERCHANT)
     orange = get_setting(db, "orange_merchant", settings.PAYMENT_ORANGE_MERCHANT)
@@ -146,15 +151,18 @@ def _send_payment_request_to_athlete(db: Session, app: LicenseApplication, profi
     subject = f"[FECODAS] Demande #{app.id} validée — Procédez au paiement pour recevoir votre licence"
     body = (
         f"Bonjour {profile.first_name} {profile.last_name},\n\n"
-        f"Bonne nouvelle ! Votre demande de licence {scope} {app.season_year} (Dossier #{app.id}) a reçu les 2 validations fédérales (1. DT / Coach National → 2. Présidence / SG).\n\n"
+        f"Bonne nouvelle ! Votre demande de licence {scope} {app.season_year} (Dossier #{app.id}) a reçu les 2 validations fédérales.\n\n"
         f"DERNIÈRE ÉTAPE — PAIEMENT ({fee} USD) :\n"
-        f"- M-Pesa : {mpesa}\n"
-        f"- Airtel Money : {airtel}\n"
-        f"- Orange Money : {orange}\n"
-        f"- Virement bancaire : {bank_name} — IBAN : {bank_iban}\n"
-        f"- Ou par Carte Bancaire directement en ligne sur le portail.\n\n"
-        f"Dès confirmation de votre paiement, vous recevrez immédiatement la confirmation finale avec votre numéro officiel de licence et votre carte PDF + QR Code.\n"
-        f"Effectuer le paiement : {pay_url}"
+        f"1. VIREMENT BANCAIRE OFFICIEL (EquityBCDC) :\n"
+        f"   • Banque : {bank_name}\n"
+        f"   • Titulaire : {bank_holder}\n"
+        f"   • Compte Courant USD : {bank_account}\n"
+        f"   • Code SWIFT : {bank_swift}\n"
+        f"   • Correspondant USD : {bank_corresp_usd}\n"
+        f"   • Correspondant EUR/GBP/CHF : {bank_corresp_eur}\n"
+        f"2. MOBILE MONEY RDC : M-Pesa ({mpesa}) | Airtel Money ({airtel}) | Orange Money ({orange})\n\n"
+        f"Téléversez votre preuve de virement sur le portail : {pay_url}\n"
+        f"Dès confirmation par la Trésorerie, vous recevrez votre licence officielle (validité 1 an) avec cachet FECODAS et QR Code."
     )
     notify_member(
         db,
@@ -201,7 +209,12 @@ def issue_license_after_payment(
 
     profile.license_number = lic_num
     profile.license_status = "approved"
-    profile.license_valid_until = date(app.season_year, 12, 31)
+    # Validity: 1 year for all cards/licenses, EXCEPT President / Vice-President / SG National (no duration)
+    user_role = profile.user.role if profile.user else "danseur"
+    if user_role in ("president", "vice_president", "secretaire_general"):
+        profile.license_valid_until = None
+    else:
+        profile.license_valid_until = now.date() + timedelta(days=365)
 
     pdf_filename = generate_license_pdf(profile, app, verify_url)
     app.pdf_path = pdf_filename
@@ -219,13 +232,18 @@ def issue_license_after_payment(
 
     scope = _license_scope_label(app)
     subject = f"[FECODAS] Paiement confirmé ! Votre licence officielle {lic_num} est disponible"
+    valid_line = (
+        f"- Validité (1 an) : jusqu'au {profile.license_valid_until.strftime('%d/%m/%Y')}\n"
+        if profile.license_valid_until
+        else ""
+    )
     body = (
         f"Bonjour {profile.first_name} {profile.last_name}"
         f"{' « ' + profile.athlete_nickname + ' »' if profile.athlete_nickname else ''},\n\n"
         f"Votre paiement a été confirmé ! Votre licence fédérale {scope} {app.season_year} est officiellement active :\n"
         f"- Numéro de licence : {lic_num}\n"
         f"- Portée : {scope}\n"
-        f"- Validité : jusqu'au 31/12/{app.season_year}\n"
+        f"{valid_line}"
         f"- Vérification QR Code : {verify_url}\n\n"
         f"Ouvrez l'onglet « Ma Carte Mobile » sur le portail FECODAS pour conserver votre licence hors-ligne sur votre téléphone et télécharger le PDF officiel."
     )
@@ -434,6 +452,27 @@ def submit_license_application(
         send_whatsapp_notification(db, phone, step1_body, recipient_name=f"{lbl} FECODAS", subject=step1_subject, action_url=step1_direct_url, related_entity=f"license:{app.id}")
         notified_officials.append(f"{lbl} (Étape 1)")
 
+    # If the applicant belongs to a Provincial League (e.g. Ligue de Lubumbashi, Ligue de Kinshasa...), also notify its approved Président de la Ligue for Step 1!
+    if profile.league_name:
+        league_presidents = (
+            db.query(User)
+            .join(MemberProfile, User.id == MemberProfile.user_id)
+            .filter(
+                User.role == "president_ligue",
+                User.validator_approved == True,
+                User.is_active == True,
+                MemberProfile.league_name == profile.league_name,
+            )
+            .all()
+        )
+        for lp in league_presidents:
+            lp_name = _actor_label(lp)
+            if lp.email:
+                send_email_notification(db, lp.email, step1_subject, step1_body, recipient_name=f"Président {profile.league_name} ({lp_name})", action_url=step1_direct_url, related_entity=f"license:{app.id}")
+            if lp.phone:
+                send_whatsapp_notification(db, lp.phone, step1_body, recipient_name=f"Président {profile.league_name} ({lp_name})", subject=step1_subject, action_url=step1_direct_url, related_entity=f"license:{app.id}")
+            notified_officials.append(f"Président {profile.league_name} (Étape 1)")
+
     alert_subject = f"[FECODAS] Nouvelle demande de licence #{app.id} — {profile.first_name} {profile.last_name}"
     alert_body = (
         f"Information Direction : un athlète vient de soumettre une demande de licence {scope} {season} (Dossier #{app.id}).\n"
@@ -484,6 +523,14 @@ def list_license_applications(
 
     if user.role == "danseur":
         query = query.join(MemberProfile).filter(MemberProfile.user_id == user.id)
+    elif user.role in ("president_ligue", "secretaire_ligue", "dt_ligue"):
+        my_league = user.profile.league_name if user.profile else None
+        if my_league:
+            query = query.join(MemberProfile).filter(
+                (MemberProfile.league_name == my_league) | (MemberProfile.user_id == user.id)
+            )
+        else:
+            query = query.join(MemberProfile).filter((MemberProfile.profile_category == "danseur") | (MemberProfile.user_id == user.id))
     elif user.role in ("entraineur", "coach_national", "coach_adjoint", "directeur_technique", "directeur_technique_adjoint", "staff_technique", "staff_medical", "juge"):
         query = query.join(MemberProfile).filter(
             (MemberProfile.profile_category == "danseur") | (MemberProfile.user_id == user.id)
@@ -514,13 +561,14 @@ def validate_step1(
     payload: ValidationDecisionRequest,
     request: Request,
     user: User = Depends(require_roles(
+        "president_ligue", "dt_ligue",
         "directeur_technique", "directeur_technique_adjoint", "coach_national",
         "president", "vice_president",
         write_required=True, validator_required=True,
     )),
     db: Session = Depends(get_db),
 ):
-    """Step 1 athlete validation: Directeur Technique, DT Adjoint, or Coach National (must be approved by President/VP)."""
+    """Step 1 validation: Président de la Ligue (for leagues) or Directeur Technique / DT Adjoint / Coach National (Kinshasa & National)."""
     app = (
         db.query(LicenseApplication)
         .options(
@@ -535,6 +583,9 @@ def validate_step1(
         raise HTTPException(status_code=404, detail="Demande introuvable.")
     if app.status not in ("pending_step1", "pending_coach", "pending_dt"):
         raise HTTPException(status_code=400, detail=f"Cette demande n'est pas en attente de la 1ère validation (statut actuel : {app.status}).")
+    if user.role in ("president_ligue", "dt_ligue") and user.profile and user.profile.league_name:
+        if app.profile.league_name and app.profile.league_name != user.profile.league_name:
+            raise HTTPException(status_code=403, detail=f"Vous ne pouvez valider que les dossiers de votre ligue ({user.profile.league_name}).")
 
     _execute_step1(
         db, app, payload.decision, payload.comment,
@@ -727,8 +778,17 @@ def get_my_mobile_card(user: User = Depends(get_current_user), db: Session = Dep
     img.save(buf, format="PNG")
     qr_data_uri = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
 
+    is_direction = profile.profile_category == "direction"
+    no_expiry = user.role in ("president", "vice_president", "secretaire_general")
+    default_1y = (date.today() + timedelta(days=365)).isoformat()
+    clean_func = (profile.federation_function or profile.sub_category or user.role.replace("_", " ").title()).replace("(Compte Privilégié)", "").strip()
+
     return {
+        "country_header": "RÉPUBLIQUE DÉMOCRATIQUE DU CONGO",
+        "ministry_header": "MINISTÈRE DES SPORTS ET LOISIRS",
         "card_type": "official_member" if profile.profile_category != "danseur" else "athlete_license",
+        "is_direction_national": is_direction,
+        "no_expiry": no_expiry,
         "card_code": card_code,
         "license_number": profile.license_number,
         "official_matricule": profile.official_matricule,
@@ -739,16 +799,17 @@ def get_my_mobile_card(user: User = Depends(get_current_user), db: Session = Dep
         "category": profile.profile_category,
         "sub_category": profile.sub_category,
         "role": user.role,
-        "function": profile.federation_function,
-        "club": profile.club.name if profile.club else "FECODAS Direct",
-        "city": profile.residence_city or (profile.club.city if profile.club else "RDC"),
+        "function": clean_func,
+        "league_name": None if is_direction else profile.league_name,
+        "club": None if is_direction else (profile.club.name if profile.club else "FECODAS Direct"),
+        "city": None if is_direction else (profile.residence_city or (profile.club.city if profile.club else "RDC")),
         "nationality": profile.nationality,
         "disciplines": [d.name for d in (profile.disciplines or [])],
         "level": profile.level,
         "wdsf_license_id": profile.wdsf_license_id,
         "request_national_license": bool(profile.request_national_license),
         "request_international_license": bool(profile.request_international_license),
-        "valid_until": profile.license_valid_until.isoformat() if profile.license_valid_until else f"{datetime.now().year}-12-31",
+        "valid_until": None if no_expiry else (profile.license_valid_until.isoformat() if profile.license_valid_until else default_1y),
         "photo_url": f"/api/uploads/{profile.photo_path}" if profile.photo_path else None,
         "verify_url": verify_url,
         "qr_data_uri": qr_data_uri,
@@ -846,8 +907,17 @@ def verify_license_public(license_number: str, db: Session = Depends(get_db)):
         (profile.license_status == "approved" or bool(profile.official_matricule))
         and (profile.license_valid_until is None or profile.license_valid_until >= today)
     )
+    is_direction = profile.profile_category == "direction"
+    role_val = profile.user.role if profile.user else "danseur"
+    no_expiry = role_val in ("president", "vice_president", "secretaire_general")
+    clean_func = (profile.federation_function or profile.sub_category or role_val.replace("_", " ").title()).replace("(Compte Privilégié)", "").strip()
+
     return {
         "valid": is_valid,
+        "country_header": "RÉPUBLIQUE DÉMOCRATIQUE DU CONGO",
+        "ministry_header": "MINISTÈRE DES SPORTS ET LOISIRS",
+        "is_direction_national": is_direction,
+        "no_expiry": no_expiry,
         "license_number": profile.license_number or profile.official_matricule,
         "official_matricule": profile.official_matricule,
         "validator_approved": bool(profile.user and (profile.user.validator_approved or profile.user.role in ("president", "vice_president"))),
@@ -858,12 +928,13 @@ def verify_license_public(license_number: str, db: Session = Depends(get_db)):
         "request_international_license": bool(profile.request_international_license),
         "category": profile.profile_category,
         "sub_category": profile.sub_category,
-        "function": profile.federation_function,
-        "club": profile.club.name if profile.club else "FECODAS Direct",
+        "function": clean_func,
+        "league_name": None if is_direction else profile.league_name,
+        "club": None if is_direction else (profile.club.name if profile.club else "FECODAS Direct"),
         "disciplines": [d.name for d in (profile.disciplines or [])],
         "level": profile.level,
         "wdsf_license_id": profile.wdsf_license_id,
         "nationality": profile.nationality,
-        "valid_until": profile.license_valid_until.isoformat() if profile.license_valid_until else None,
+        "valid_until": None if no_expiry else (profile.license_valid_until.isoformat() if profile.license_valid_until else None),
         "photo_url": f"/api/uploads/{profile.photo_path}" if profile.photo_path else None,
     }

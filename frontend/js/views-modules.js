@@ -19,29 +19,6 @@ window.ViewsModules = {
       const wdsfCalUrl = fed.wdsf_calendar_url || 'https://www.worlddancesport.org/Calendar/Competition';
 
       container.innerHTML = `
-        ${permissions.can_admin && pendingAccounts.length > 0 ? `
-          <div class="card" style="border-left:4px solid var(--gold);background:#FFFDF5;">
-            <div class="card-header">
-              <div>
-                <div class="card-title">⏳ Comptes Officiels en attente de validation (${pendingAccounts.length})</div>
-                <div class="card-subtitle">Validez les inscriptions SG, DT, DT Adjoint, Coach National, Coach Adjoint, Interprète, Juge, Staff Médical, Trésorier…</div>
-              </div>
-            </div>
-            ${pendingAccounts.map((pa) => `
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid #F1F5F9;">
-                <div>
-                  <b>${esc(pa.full_name)}</b> — <span class="badge badge-gold">Rôle demandé : ${esc(t('role_' + (pa.requested_role || pa.role)))}</span>
-                  <div style="font-size:0.78rem;color:var(--muted);">${esc(pa.email || '—')} • ${esc(pa.phone_primary || '—')}</div>
-                </div>
-                <div style="display:flex;gap:6px;">
-                  <button class="btn btn-success btn-sm" onclick="ViewsModules.approveOfficialAccount(${pa.user_id}, '${esc(pa.requested_role || pa.role)}', true)">✓ Valider &amp; Activer le compte</button>
-                  <button class="btn btn-danger btn-sm" onclick="ViewsModules.approveOfficialAccount(${pa.user_id}, '${esc(pa.requested_role || pa.role)}', false)">✗ Refuser</button>
-                </div>
-              </div>
-            `).join('')}
-          </div>
-        ` : ''}
-
         <div class="card">
           <div class="card-header">
             <div>
@@ -492,9 +469,49 @@ window.ViewsModules = {
             </div>
           </div>
 
-          <div class="alert" style="font-size:0.82rem;">
-            <b>Coordonnées officielles FECODAS :</b> ${esc(payInfo.bank_name)} — IBAN : <code>${esc(payInfo.bank_iban)}</code><br/>
-            <b>Mobile Money RDC :</b> M-Pesa <code>${esc(payInfo.mobile_money.mpesa)}</code> • Airtel Money <code>${esc(payInfo.mobile_money.airtel_money)}</code> • Orange Money <code>${esc(payInfo.mobile_money.orange_money)}</code>
+          <div style="background:linear-gradient(135deg,#061742 0%,#0A2463 100%);color:#FFF;border-radius:14px;padding:16px 18px;margin-bottom:14px;border:1.5px solid var(--gold);">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;border-bottom:1px solid rgba(255,255,255,0.16);padding-bottom:10px;margin-bottom:12px;">
+              <div>
+                <div style="font-size:0.72rem;color:#FDE68A;font-weight:800;letter-spacing:0.6px;">🏦 PAIEMENT BANCAIRE OFFICIEL — RELEVÉ D'IDENTITÉ BANCAIRE (RIB)</div>
+                <div style="font-size:1.05rem;font-weight:800;margin-top:2px;">${esc(payInfo.bank_name)}</div>
+                <div style="font-size:0.76rem;color:#CBD5E1;">${esc(payInfo.bank_address || '15, Boulevard du 30 juin, Commune de la Gombe, Kinshasa, RDC')}</div>
+              </div>
+              <span class="badge badge-gold">COMPTE COURANT USD</span>
+            </div>
+
+            <div class="grid-2" style="gap:10px;font-size:0.82rem;">
+              <div style="background:rgba(255,255,255,0.08);border-radius:10px;padding:10px 12px;">
+                <div style="font-size:0.7rem;color:#CBD5E1;">TITULAIRE DU COMPTE</div>
+                <div style="font-weight:800;color:#FFF;margin-top:2px;">${esc(payInfo.bank_holder || 'FEDERATION CONGOLAISE DE DANSES SPORTIVES')}</div>
+                <div style="font-size:0.7rem;color:#CBD5E1;margin-top:8px;">NUMÉRO DE COMPTE COURANT (USD)</div>
+                <div style="display:flex;align-items:center;gap:8px;margin-top:2px;flex-wrap:wrap;">
+                  <code style="font-size:0.95rem;font-weight:800;color:#FDE68A;background:rgba(0,0,0,0.28);padding:3px 8px;border-radius:6px;">${esc(payInfo.bank_account || payInfo.bank_iban)}</code>
+                  <button class="btn btn-outline btn-sm" type="button" style="color:#FFF;border-color:rgba(255,255,255,0.35);padding:3px 8px;font-size:0.72rem;" onclick="navigator.clipboard?.writeText('${esc(payInfo.bank_account || payInfo.bank_iban)}');showToast('N° de compte copié !','success');">📋 Copier</button>
+                </div>
+                <div style="font-size:0.7rem;color:#CBD5E1;margin-top:8px;">CODE SWIFT / BIC (TRANSFERTS INTERNATIONAUX)</div>
+                <div style="display:flex;align-items:center;gap:8px;margin-top:2px;">
+                  <code style="font-size:0.9rem;font-weight:800;color:#FDE68A;background:rgba(0,0,0,0.28);padding:3px 8px;border-radius:6px;">${esc(payInfo.bank_swift || 'BCDCCDKIXXX')}</code>
+                  <button class="btn btn-outline btn-sm" type="button" style="color:#FFF;border-color:rgba(255,255,255,0.35);padding:3px 8px;font-size:0.72rem;" onclick="navigator.clipboard?.writeText('${esc(payInfo.bank_swift || 'BCDCCDKIXXX')}');showToast('Code SWIFT copié !','success');">📋 Copier</button>
+                </div>
+              </div>
+
+              <div style="background:rgba(255,255,255,0.08);border-radius:10px;padding:10px 12px;">
+                <div style="font-size:0.7rem;color:#CBD5E1;">BANQUE CORRESPONDANTE (PAIEMENT EN DOLLARS US / USD)</div>
+                <div style="font-weight:700;color:#FFF;margin-top:2px;">${esc(payInfo.bank_corresp_usd || 'CITI BANK US — SWIFT : CITIUS33XXX')}</div>
+                <div style="font-size:0.7rem;color:#CBD5E1;margin-top:10px;">BANQUE CORRESPONDANTE (EUR / ZAR / GBP / CHF)</div>
+                <div style="font-weight:700;color:#FFF;margin-top:2px;">${esc(payInfo.bank_corresp_eur || 'COMMERZBANK — SWIFT : COBADEFFXXX')}</div>
+                <div style="font-size:0.72rem;color:#CBD5E1;margin-top:10px;">
+                  <b>Mobile Money RDC :</b> M-Pesa <code>${esc(payInfo.mobile_money.mpesa)}</code> • Airtel <code>${esc(payInfo.mobile_money.airtel_money)}</code> • Orange <code>${esc(payInfo.mobile_money.orange_money)}</code>
+                </div>
+              </div>
+            </div>
+
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
+              ${permissions.can_write ? `<button class="btn btn-gold btn-sm" id="btn-bank-transfer-pay" type="button">🏦 Déclarer un Virement EquityBCDC (Joindre preuve)</button>` : ''}
+              <a class="btn btn-success btn-sm" href="${esc(payInfo.rib_pdf_url || '/api/finance/rib/pdf')}" target="_blank">📄 Télécharger le RIB Officiel (PDF + Cachet)</a>
+              <a class="btn btn-outline btn-sm" style="color:#FFF;border-color:rgba(255,255,255,0.4);" href="${esc(payInfo.bank_online_url || 'https://equitygroupholdings.com/cd')}" target="_blank" rel="noopener">🌐 Portail EquityBCDC</a>
+              <button class="btn btn-outline btn-sm" id="btn-copy-full-rib" type="button" style="color:#FFF;border-color:rgba(255,255,255,0.4);">📋 Copier tout le RIB</button>
+            </div>
           </div>
 
           <div class="table-wrap">
@@ -555,7 +572,26 @@ window.ViewsModules = {
       `;
 
       const btnPay = document.getElementById('btn-new-payment');
-      if (btnPay) btnPay.onclick = () => this.openNewPaymentModal(container, payInfo);
+      if (btnPay) btnPay.onclick = () => this.openNewPaymentModal(container, payInfo, 'virement_bancaire');
+      const btnBankPay = document.getElementById('btn-bank-transfer-pay');
+      if (btnBankPay) btnBankPay.onclick = () => this.openNewPaymentModal(container, payInfo, 'virement_bancaire');
+      const btnCopyRib = document.getElementById('btn-copy-full-rib');
+      if (btnCopyRib) {
+        btnCopyRib.onclick = () => {
+          const ribText = [
+            'RIB OFFICIEL FECODAS — EQUITYBCDC',
+            `Banque : ${payInfo.bank_name}`,
+            `Adresse : ${payInfo.bank_address || '15, Boulevard du 30 juin, Commune de la Gombe, Kinshasa, RDC'}`,
+            `Titulaire : ${payInfo.bank_holder || 'FEDERATION CONGOLAISE DE DANSES SPORTIVES'}`,
+            `Compte Courant (USD) : ${payInfo.bank_account || payInfo.bank_iban}`,
+            `Code SWIFT : ${payInfo.bank_swift || 'BCDCCDKIXXX'}`,
+            `Correspondant USD : ${payInfo.bank_corresp_usd || 'CITI BANK US — CITIUS33XXX'}`,
+            `Correspondant EUR/ZAR/GBP/CHF : ${payInfo.bank_corresp_eur || 'COMMERZBANK — COBADEFFXXX'}`
+          ].join('\n');
+          navigator.clipboard?.writeText(ribText);
+          showToast('RIB complet EquityBCDC copié dans le presse-papiers !', 'success');
+        };
+      }
       const btnExp = document.getElementById('btn-new-expense');
       if (btnExp) btnExp.onclick = () => this.openNewExpenseModal(container);
     } catch (err) {
@@ -563,11 +599,18 @@ window.ViewsModules = {
     }
   },
 
-  openNewPaymentModal(container, payInfo) {
+  openNewPaymentModal(container, payInfo, defaultMethod = 'virement_bancaire') {
     openModal(`
       <div class="card-header">
-        <div class="card-title">Effectuer un paiement FECODAS</div>
+        <div class="card-title">Effectuer un paiement vers la FECODAS</div>
         <button class="btn btn-outline btn-sm" onclick="closeModal()">✕</button>
+      </div>
+      <div id="modal-rib-box" class="alert" style="font-size:0.78rem;line-height:1.55;">
+        <b>🏦 Virement Bancaire EquityBCDC :</b><br/>
+        Titulaire : <b>${esc(payInfo.bank_holder || 'FEDERATION CONGOLAISE DE DANSES SPORTIVES')}</b><br/>
+        Compte USD : <code>${esc(payInfo.bank_account || payInfo.bank_iban)}</code> • SWIFT : <code>${esc(payInfo.bank_swift || 'BCDCCDKIXXX')}</code><br/>
+        Correspondant USD : ${esc(payInfo.bank_corresp_usd || 'CITI BANK US — CITIUS33XXX')}<br/>
+        Correspondant EUR/GBP/CHF : ${esc(payInfo.bank_corresp_eur || 'COMMERZBANK — COBADEFFXXX')}
       </div>
       <form id="new-pay-form">
         <div class="grid-2">
@@ -592,30 +635,37 @@ window.ViewsModules = {
         <div class="grid-2">
           <div class="form-group">
             <label class="form-label">Mode de paiement *</label>
-            <select class="form-control" name="method">
-              <option value="mpesa">M-Pesa (RDC)</option>
-              <option value="airtel_money">Airtel Money (RDC)</option>
-              <option value="orange_money">Orange Money (RDC)</option>
-              <option value="carte_bancaire">Carte Bancaire (validation instantanée)</option>
-              <option value="virement_bancaire">Virement Bancaire (avec preuve)</option>
+            <select class="form-control" name="method" id="pay-method-sel">
+              <option value="virement_bancaire" ${defaultMethod === 'virement_bancaire' ? 'selected' : ''}>🏦 Virement Bancaire (EquityBCDC — Compte Officiel)</option>
+              <option value="mpesa" ${defaultMethod === 'mpesa' ? 'selected' : ''}>M-Pesa (RDC)</option>
+              <option value="airtel_money" ${defaultMethod === 'airtel_money' ? 'selected' : ''}>Airtel Money (RDC)</option>
+              <option value="orange_money" ${defaultMethod === 'orange_money' ? 'selected' : ''}>Orange Money (RDC)</option>
+              <option value="carte_bancaire" ${defaultMethod === 'carte_bancaire' ? 'selected' : ''}>Carte Bancaire (validation instantanée)</option>
             </select>
           </div>
           <div class="form-group">
-            <label class="form-label">Téléphone Mobile Money / Référence</label>
+            <label class="form-label">Téléphone payeur (Mobile Money ou contact)</label>
             <input class="form-control" name="payer_phone" placeholder="+243..." />
           </div>
         </div>
         <div class="form-group">
-          <label class="form-label">Référence transaction (ID M-Pesa / bordereau bancaire)</label>
-          <input class="form-control" name="external_reference" placeholder="Ex: MPESA-2026-..." />
+          <label class="form-label">Référence virement / transaction (bordereau EquityBCDC ou ID Mobile Money)</label>
+          <input class="form-control" name="external_reference" placeholder="Ex: BCDC-2026-... ou MPESA-..." />
         </div>
         <div class="form-group">
-          <label class="form-label">Preuve de paiement / Capture (optionnel, compressée auto)</label>
+          <label class="form-label">Preuve de virement / Bordereau bancaire (photo ou PDF, compressée auto)</label>
           <input class="form-control" type="file" id="pay-proof-file" accept="image/*,application/pdf" />
         </div>
-        <button class="btn btn-primary btn-block" type="submit">Enregistrer &amp; Générer le Reçu PDF</button>
+        <button class="btn btn-primary btn-block" type="submit">Enregistrer le paiement &amp; Générer le Reçu PDF</button>
       </form>
     `);
+    const methodSel = document.getElementById('pay-method-sel');
+    const ribBox = document.getElementById('modal-rib-box');
+    if (methodSel && ribBox) {
+      methodSel.onchange = () => {
+        ribBox.classList.toggle('hidden', methodSel.value !== 'virement_bancaire');
+      };
+    }
     document.getElementById('pay-type-sel').onchange = (e) => {
       const amt = document.getElementById('pay-amount-in');
       if (e.target.value === 'licence') amt.value = payInfo.license_fee_usd;
@@ -839,13 +889,13 @@ window.ViewsModules = {
           area.innerHTML = `
             <div class="table-wrap">
               <table class="data-table">
-                <thead><tr><th>N° Licence</th><th>Athlète &amp; Surnom</th><th>Club &amp; Ville</th><th>Disciplines</th><th>Niveau / WDSF</th><th>Statut</th><th>Dossier</th></tr></thead>
+                <thead><tr><th>N° Licence</th><th>Athlète &amp; Surnom</th><th>Club, Ligue &amp; Ville</th><th>Disciplines</th><th>Niveau / WDSF</th><th>Statut</th><th>Dossier</th></tr></thead>
                 <tbody>
                   ${rows.map((a) => `
                     <tr>
                       <td><b>${esc(a.license_number || 'En cours')}</b></td>
                       <td><b>${esc(a.full_name)}</b> ${a.athlete_nickname ? `<span class="badge badge-gold">« ${esc(a.athlete_nickname)} »</span>` : ''}</td>
-                      <td>${esc(a.club)}<br/><span style="font-size:0.75rem;color:var(--muted);">${esc(a.city)}</span></td>
+                      <td>${esc(a.club)}${a.league_name ? `<br/><span class="badge badge-gray" style="margin-top:2px;">${esc(a.league_name)}</span>` : ''}<br/><span style="font-size:0.75rem;color:var(--muted);">${esc(a.city)}</span></td>
                       <td>${a.disciplines.map((d) => `<span class="badge badge-blue" style="margin:1px;">${esc(d)}</span>`).join('') || '—'}</td>
                       <td>${esc(a.level || '—')}<br/><span style="font-size:0.75rem;color:var(--muted);">${esc(a.wdsf_license_id || '—')}</span></td>
                       <td>${statusBadge(a.license_status)}</td>
@@ -866,7 +916,7 @@ window.ViewsModules = {
                     <tr>
                       <td><b style="color:var(--royal);">${esc(o.official_matricule || 'En attente')}</b></td>
                       <td><b>${esc(o.full_name)}</b></td>
-                      <td><span class="badge badge-navy">${esc(t('cat_' + o.category))}</span><br/><span style="font-size:0.76rem;">${esc(o.function)}</span></td>
+                      <td><span class="badge badge-navy">${esc(t('cat_' + o.category))}</span><br/><span style="font-size:0.76rem;">${esc(o.function)}</span>${o.league_name ? `<br/><span style="font-size:0.72rem;color:var(--royal);">${esc(o.league_name)}</span>` : ''}</td>
                       <td><span class="badge badge-gray">${esc(t('role_' + o.role))}</span></td>
                       <td><span class="badge ${o.validator_approved ? 'badge-green' : 'badge-red'}">${o.validator_approved ? '✓ Habilité' : '⏳ En attente'}</span></td>
                       <td style="font-size:0.78rem;">${esc(o.email || '—')}<br/>${esc(o.phone || '—')}</td>
@@ -881,15 +931,15 @@ window.ViewsModules = {
           area.innerHTML = `
             <div class="table-wrap">
               <table class="data-table">
-                <thead><tr><th>N° Matricule</th><th>Membre de la Direction</th><th>Fonction Bureau Exécutif</th><th>Rôle</th><th>Ville</th><th>Contact Officiel</th><th>Dossier</th></tr></thead>
+                <thead><tr><th>N° Matricule</th><th>Membre de la Direction</th><th>Fonction Bureau Exécutif</th><th>Rôle</th><th>Instance</th><th>Contact Officiel</th><th>Dossier</th></tr></thead>
                 <tbody>
                   ${rows.map((d) => `
                     <tr>
                       <td><b style="color:var(--navy);">${esc(d.official_matricule || '—')}</b></td>
                       <td><b>${esc(d.full_name)}</b></td>
-                      <td>${esc(d.function)}</td>
+                      <td>${esc((d.function || '').replace(/\(Compte Privilégié\)/gi, '').trim())}</td>
                       <td><span class="badge badge-gold">${esc(t('role_' + d.role))}</span></td>
-                      <td>${esc(d.city)}</td>
+                      <td>Direction Nationale</td>
                       <td style="font-size:0.78rem;">${esc(d.email || '—')}<br/>${esc(d.phone || '—')}</td>
                       <td><button class="btn btn-outline btn-sm" onclick="ViewsModules.openMemberDossierModal(${d.profile_id})">👁️ Fiche</button></td>
                     </tr>
@@ -934,13 +984,13 @@ window.ViewsModules = {
 
       const isDirector = ['president', 'vice_president'].includes(user.role);
       const isSG = ['secretaire_general', 'secretaire_general_adjoint', 'tresorier', 'observateur', 'interprete'].includes(user.role);
-      const isTechOrCoach = ['directeur_technique', 'directeur_technique_adjoint', 'entraineur', 'coach_national', 'coach_adjoint', 'staff_medical'].includes(user.role);
+      const isTechOrCoach = ['directeur_technique', 'directeur_technique_adjoint', 'entraineur', 'coach_national', 'coach_adjoint', 'staff_medical', 'president_ligue', 'dt_ligue'].includes(user.role);
 
       const scopeBanner = isDirector
-        ? '🔑 <b>Accès Direction (Président / Vice-Président)</b> : vous avez accès à tous les dossiers de la fédération (Athlètes, DT, Coachs, Médical, SG, Présidence).'
+        ? '🔑 <b>Accès Direction (Président / Vice-Président)</b> : vous avez accès à tous les dossiers de la fédération (Athlètes, Ligues, DT, Coachs, Médical, SG, Présidence).'
         : (isSG
-          ? '📋 <b>Accès Secrétariat Général / Administration</b> : vous avez accès aux dossiers des Athlètes, DT, Coachs, Staff Médical et Adjoints (les dossiers de la Présidence restent confidentiels).'
-          : '🏅 <b>Accès Sportif (Directeur Technique / Coach / Médical)</b> : vous avez accès à tous les dossiers des Athlètes / Danseurs (filtrables par discipline, club ou ville).');
+          ? '📋 <b>Accès Secrétariat Général / Administration</b> : vous avez accès aux dossiers des Athlètes, Ligues, DT, Coachs, Staff Médical et Adjoints (les dossiers de la Présidence restent confidentiels).'
+          : '🏅 <b>Accès Sportif / Ligue (Président Ligue / DT / Coach / Médical)</b> : vous avez accès aux dossiers des Athlètes / Danseurs de votre périmètre.');
 
       const allowedCats = isDirector
         ? [
@@ -1090,7 +1140,11 @@ window.ViewsModules = {
                       </td>
                       <td>
                         <span class="badge badge-navy">${esc(t('cat_' + m.profile_category))}</span><br/>
-                        <span style="font-size:0.76rem;color:var(--muted);">${esc(m.club_name || 'FECODAS Direct')}</span>
+                        <span style="font-size:0.76rem;color:var(--muted);">
+                          ${m.profile_category === 'direction'
+                            ? 'Direction Nationale'
+                            : esc([m.league_name, m.club_name || 'FECODAS Direct'].filter(Boolean).join(' • '))}
+                        </span>
                       </td>
                       <td>
                         ${m.disciplines.map((d) => `<span class="badge badge-blue" style="margin:1px;">${esc(d.name)}</span>`).join('') || esc(m.federation_function || m.sub_category || '—')}
@@ -1192,17 +1246,19 @@ window.ViewsModules = {
             ${m.license_number ? `<div><b>N° Licence :</b> <span style="color:var(--navy);font-weight:800;">${esc(m.license_number)}</span></div>` : ''}
             ${m.official_matricule ? `<div><b>Matricule Officiel :</b> <span style="color:var(--royal);font-weight:800;">${esc(m.official_matricule)}</span></div>` : ''}
             <div><b>Statut :</b> ${statusBadge(m.license_status)}</div>
-            <div><b>Club :</b> ${esc(m.club_name || 'FECODAS Direct')}</div>
+            ${m.profile_category === 'direction'
+              ? `<div><b>Instance :</b> Direction Nationale FECODAS</div>`
+              : `${m.league_name ? `<div><b>Ligue :</b> ${esc(m.league_name)}</div>` : ''}<div><b>Club :</b> ${esc(m.club_name || 'FECODAS Direct')}</div>`}
           </div>
         </div>
         <div style="background:#F8FAFC;border:1px solid var(--border);border-radius:10px;padding:12px;font-size:0.84rem;line-height:1.75;">
           <div><b>Sexe / Naissance :</b> ${esc(m.gender || '—')} • ${fmtDate(m.birth_date)} (${esc(m.birth_city || '—')}) • ${esc(m.nationality || '—')}</div>
-          <div><b>Résidence :</b> ${esc(m.residence_city || '—')} — ${esc(m.physical_address || '—')}</div>
+          ${m.profile_category !== 'direction' ? `<div><b>Résidence :</b> ${esc(m.residence_city || '—')} — ${esc(m.physical_address || '—')}</div>` : ''}
           <div><b>Email :</b> ${esc(m.email || '—')} • <b>Tél / WhatsApp :</b> ${esc(m.phone_primary || '—')} / ${esc(m.whatsapp_number || '—')}</div>
           <div><b>Pièce ID :</b> ${esc(m.id_doc_type || '—')} — <code>${esc(m.id_doc_number || 'Non renseigné')}</code></div>
-          <div><b>Disciplines :</b> ${esc(m.disciplines.map((d) => d.name).join(', ') || '—')}</div>
-          <div><b>Niveau / Classement :</b> ${esc(m.level || '—')} • Classement : ${esc(m.national_ranking || '—')} (${esc(m.ranking_year || '—')}) • ID WDSF : ${esc(m.wdsf_license_id || '—')}</div>
-          ${m.federation_function ? `<div><b>Fonction :</b> ${esc(m.federation_function)} • <b>Diplômes :</b> ${esc(m.qualifications || '—')}</div>` : ''}
+          ${m.profile_category !== 'direction' ? `<div><b>Disciplines :</b> ${esc(m.disciplines.map((d) => d.name).join(', ') || '—')}</div>` : ''}
+          ${m.profile_category !== 'direction' ? `<div><b>Niveau / Classement :</b> ${esc(m.level || '—')} • Classement : ${esc(m.national_ranking || '—')} (${esc(m.ranking_year || '—')}) • ID WDSF : ${esc(m.wdsf_license_id || '—')}</div>` : ''}
+          ${m.federation_function ? `<div><b>Fonction :</b> ${esc(m.federation_function.replace(/\(Compte Privilégié\)/gi, '').trim())} • <b>Diplômes :</b> ${esc(m.qualifications || '—')}</div>` : ''}
           <div><b>Réseaux :</b> FB: ${esc(m.facebook_handle || '—')} • IG: ${esc(m.instagram_handle || '—')} • TikTok: ${esc(m.tiktok_handle || '—')}</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">
@@ -1220,6 +1276,7 @@ window.ViewsModules = {
   openRoleModal(target, clubs) {
     const roles = [
       'danseur', 'entraineur', 'coach_national', 'coach_adjoint',
+      'president_ligue', 'secretaire_ligue', 'dt_ligue',
       'directeur_technique', 'directeur_technique_adjoint',
       'secretaire_general', 'secretaire_general_adjoint',
       'tresorier', 'president', 'vice_president',
@@ -1480,29 +1537,6 @@ window.ViewsModules = {
       const roAttr = permissions.can_admin ? '' : 'disabled';
 
       container.innerHTML = `
-        ${permissions.can_admin && pendingAccounts.length > 0 ? `
-          <div class="card" style="border-left:4px solid var(--gold);background:#FFFDF5;">
-            <div class="card-header">
-              <div>
-                <div class="card-title">⏳ Comptes Officiels en attente de validation (${pendingAccounts.length})</div>
-                <div class="card-subtitle">Validez les inscriptions SG, DT, DT Adjoint, Coach National, Coach Adjoint, Interprète, Juge, Staff Médical, Trésorier…</div>
-              </div>
-            </div>
-            ${pendingAccounts.map((pa) => `
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid #F1F5F9;">
-                <div>
-                  <b>${esc(pa.full_name)}</b> — <span class="badge badge-gold">Rôle demandé : ${esc(t('role_' + (pa.requested_role || pa.role)))}</span>
-                  <div style="font-size:0.78rem;color:var(--muted);">${esc(pa.email || '—')} • ${esc(pa.phone_primary || '—')}</div>
-                </div>
-                <div style="display:flex;gap:6px;">
-                  <button class="btn btn-success btn-sm" onclick="ViewsModules.approveOfficialAccount(${pa.user_id}, '${esc(pa.requested_role || pa.role)}', true)">✓ Valider &amp; Activer le compte</button>
-                  <button class="btn btn-danger btn-sm" onclick="ViewsModules.approveOfficialAccount(${pa.user_id}, '${esc(pa.requested_role || pa.role)}', false)">✗ Refuser</button>
-                </div>
-              </div>
-            `).join('')}
-          </div>
-        ` : ''}
-
         <div class="card">
           <div class="card-header">
             <div>
@@ -1579,12 +1613,28 @@ window.ViewsModules = {
 
             <div class="grid-2">
               <div class="form-group">
-                <label class="form-label">Banque &amp; Compte FECODAS</label>
+                <label class="form-label">Banque Officielle FECODAS</label>
                 <input class="form-control" name="bank_name" value="${esc(cfg.bank_name)}" ${roAttr} />
               </div>
               <div class="form-group">
-                <label class="form-label">IBAN / RIB Fédéral</label>
-                <input class="form-control" name="bank_iban" value="${esc(cfg.bank_iban)}" ${roAttr} />
+                <label class="form-label">Titulaire du Compte Bancaire</label>
+                <input class="form-control" name="bank_holder" value="${esc(cfg.bank_holder || 'FEDERATION CONGOLAISE DE DANSES SPORTIVES')}" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Numéro de Compte Courant (USD)</label>
+                <input class="form-control" name="bank_account" value="${esc(cfg.bank_account || '00011150-511200274619204')}" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Code SWIFT / BIC</label>
+                <input class="form-control" name="bank_swift" value="${esc(cfg.bank_swift || 'BCDCCDKIXXX')}" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Banque Correspondante (USD)</label>
+                <input class="form-control" name="bank_corresp_usd" value="${esc(cfg.bank_corresp_usd || 'CITI BANK US — SWIFT : CITIUS33XXX')}" ${roAttr} />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Banque Correspondante (EUR / ZAR / GBP / CHF)</label>
+                <input class="form-control" name="bank_corresp_eur" value="${esc(cfg.bank_corresp_eur || 'COMMERZBANK — SWIFT : COBADEFFXXX')}" ${roAttr} />
               </div>
               <div class="form-group">
                 <label class="form-label">Lien Officiel Infos WDSF</label>
@@ -1656,7 +1706,12 @@ window.ViewsModules = {
                 annual_membership_fee_usd: parseFloat(fd.get('annual_membership_fee_usd')),
                 require_sg_step: fd.get('require_sg_step') === 'true',
                 bank_name: fd.get('bank_name'),
-                bank_iban: fd.get('bank_iban'),
+                bank_holder: fd.get('bank_holder'),
+                bank_account: fd.get('bank_account'),
+                bank_iban: `${fd.get('bank_account')} (USD)`,
+                bank_swift: fd.get('bank_swift'),
+                bank_corresp_usd: fd.get('bank_corresp_usd'),
+                bank_corresp_eur: fd.get('bank_corresp_eur'),
                 wdsf_info_url: fd.get('wdsf_info_url'),
                 wdsf_calendar_url: fd.get('wdsf_calendar_url'),
                 google_client_id: fd.get('google_client_id')

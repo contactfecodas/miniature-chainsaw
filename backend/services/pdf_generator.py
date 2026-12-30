@@ -12,7 +12,26 @@ from reportlab.pdfgen import canvas
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 
-from backend.config import GENERATED_PDFS_DIR, UPLOADS_DIR
+from backend.config import BASE_DIR, GENERATED_PDFS_DIR, UPLOADS_DIR
+
+FECODAS_STAMP_PATH = BASE_DIR / "frontend" / "icons" / "fecodas-stamp.png"
+
+
+def _draw_fecodas_stamp(c: canvas.Canvas, x: float, y: float, size_mm: float = 30.0) -> None:
+    """Draws the official circular FECODAS stamp PNG with transparent background."""
+    if FECODAS_STAMP_PATH.exists():
+        try:
+            c.drawImage(
+                str(FECODAS_STAMP_PATH),
+                x, y,
+                width=size_mm * mm,
+                height=size_mm * mm,
+                mask="auto",
+                preserveAspectRatio=True,
+                anchor="c",
+            )
+        except Exception:
+            pass
 
 NAVY = colors.HexColor("#0A2463")
 ROYAL = colors.HexColor("#164293")
@@ -44,32 +63,32 @@ def generate_license_pdf(profile, application, verify_url: str) -> str:
     c = canvas.Canvas(str(filepath), pagesize=A4)
     w, h = A4
 
-    # Top institutional banner
+    # Top institutional banner (RDC + Ministère des Sports et Loisirs + FECODAS/WDSF)
     c.setFillColor(NAVY)
-    c.rect(0, h - 42 * mm, w, 42 * mm, fill=1, stroke=0)
+    c.rect(0, h - 46 * mm, w, 46 * mm, fill=1, stroke=0)
     c.setFillColor(GOLD)
-    c.rect(0, h - 44 * mm, w, 2.5 * mm, fill=1, stroke=0)
+    c.rect(0, h - 48 * mm, w, 2.5 * mm, fill=1, stroke=0)
     c.setFillColor(RED)
-    c.rect(0, h - 45.5 * mm, w, 1.5 * mm, fill=1, stroke=0)
+    c.rect(0, h - 49.5 * mm, w, 1.5 * mm, fill=1, stroke=0)
+
+    c.setFillColor(GOLD)
+    c.setFont("Helvetica-Bold", 9)
+    c.drawString(20 * mm, h - 11 * mm, "RÉPUBLIQUE DÉMOCRATIQUE DU CONGO — MINISTÈRE DES SPORTS ET LOISIRS")
+    c.setFillColor(colors.white)
+    c.setFont("Helvetica-Bold", 19)
+    c.drawString(20 * mm, h - 22 * mm, "FECODAS")
+    c.setFont("Helvetica", 10)
+    c.drawString(20 * mm, h - 29 * mm, "Fédération Congolaise de Danses Sportives — Membre affilié WDSF")
 
     c.setFillColor(colors.white)
-    c.setFont("Helvetica-Bold", 20)
-    c.drawString(20 * mm, h - 18 * mm, "FECODAS")
-    c.setFont("Helvetica", 10.5)
-    c.drawString(20 * mm, h - 25 * mm, "Fédération Congolaise de Danses Sportives")
+    c.setFont("Helvetica-Bold", 13)
+    c.drawRightString(w - 20 * mm, h - 22 * mm, f"LICENCE OFFICIELLE {application.season_year}")
+    c.setFont("Helvetica-Bold", 11)
     c.setFillColor(GOLD)
-    c.setFont("Helvetica-Bold", 9.5)
-    c.drawString(20 * mm, h - 32 * mm, "Membre affilié à la World DanceSport Federation (WDSF) — République Démocratique du Congo")
-
-    c.setFillColor(colors.white)
-    c.setFont("Helvetica-Bold", 14)
-    c.drawRightString(w - 20 * mm, h - 18 * mm, f"LICENCE OFFICIELLE {application.season_year}")
-    c.setFont("Helvetica-Bold", 12)
-    c.setFillColor(GOLD)
-    c.drawRightString(w - 20 * mm, h - 27 * mm, f"N° {application.license_number}")
+    c.drawRightString(w - 20 * mm, h - 31 * mm, f"N° {application.license_number}")
 
     # Card frame
-    card_top = h - 55 * mm
+    card_top = h - 58 * mm
     card_h = 128 * mm
     c.setFillColor(LIGHT_BG)
     c.setStrokeColor(NAVY)
@@ -136,17 +155,28 @@ def generate_license_pdf(profile, application, verify_url: str) -> str:
         scope_parts.append("Internationale (WDSF)")
     scope_label = " + ".join(scope_parts) or "Nationale (FECODAS)"
 
+    is_direction = profile.profile_category == "direction"
+    user_role = profile.user.role if profile.user else "danseur"
+    no_expiry = user_role in ("president", "vice_president", "secretaire_general")
+    clean_func = (profile.federation_function or profile.sub_category or "Athlète").replace("(Compte Privilégié)", "").strip()
+
     rows = [
         ("Numéro Licence :", application.license_number),
         ("Portée Licence :", scope_label),
-        ("Club / Groupe :", club_name),
-        ("Discipline(s) :", disciplines[:55]),
-        ("Niveau / Fonction :", profile.level or profile.federation_function or "Membre affilié"),
-        ("Nationalité :", profile.nationality or "Congolaise (RDC)"),
-        ("Date de naissance :", profile.birth_date.strftime("%d/%m/%Y") if profile.birth_date else "—"),
-        ("ID WDSF :", profile.wdsf_license_id or "Non attribué"),
-        ("Validité :", f"Saison {application.season_year} (jusqu'au {valid_str})"),
+        ("Fonction :", clean_func),
     ]
+    if not is_direction:
+        rows.append(("Club / Groupe :", club_name))
+        if getattr(profile, "league_name", None):
+            rows.append(("Ligue :", profile.league_name))
+        rows.append(("Discipline(s) :", disciplines[:55]))
+    rows.extend([
+        ("Niveau :", profile.level or "—") if profile.profile_category == "danseur" else ("Catégorie :", cat_map.get(profile.profile_category, profile.profile_category)),
+        ("Nationalité :", profile.nationality or "Congolaise (RDC)"),
+        ("ID WDSF :", profile.wdsf_license_id or "Non attribué"),
+    ])
+    if not no_expiry:
+        rows.append(("Validité (1 an) :", f"Jusqu'au {valid_str}"))
     y -= 8 * mm
     for label, val in rows:
         c.setFillColor(MUTED)
@@ -166,12 +196,15 @@ def generate_license_pdf(profile, application, verify_url: str) -> str:
     c.drawCentredString(photo_x + 19 * mm, card_top - card_h + 13 * mm, "Scanner pour vérifier")
     c.drawCentredString(photo_x + 19 * mm, card_top - card_h + 9 * mm, "l'authenticité FECODAS")
 
-    # Status pill
+    # Status pill + Official FECODAS Stamp inside the license card
     c.setFillColor(GREEN)
     c.roundRect(info_x, card_top - card_h + 12 * mm, 52 * mm, 8.5 * mm, 2 * mm, fill=1, stroke=0)
     c.setFillColor(colors.white)
     c.setFont("Helvetica-Bold", 9.5)
     c.drawCentredString(info_x + 26 * mm, card_top - card_h + 15 * mm, "LICENCE ACTIVE & VALIDE")
+
+    # Official circular FECODAS stamp (bottom-right of license card)
+    _draw_fecodas_stamp(c, w - 58 * mm, card_top - card_h + 6 * mm, size_mm=34)
 
     # Validation traceability block (3-step cascade)
     trace_y = card_top - card_h - 14 * mm
@@ -236,24 +269,27 @@ def generate_member_card_pdf(profile, verify_url: str, card_code: str) -> str:
     w, h = A4
 
     c.setFillColor(NAVY)
-    c.rect(0, h - 42 * mm, w, 42 * mm, fill=1, stroke=0)
+    c.rect(0, h - 46 * mm, w, 46 * mm, fill=1, stroke=0)
     c.setFillColor(GOLD)
-    c.rect(0, h - 44 * mm, w, 2.5 * mm, fill=1, stroke=0)
+    c.rect(0, h - 48 * mm, w, 2.5 * mm, fill=1, stroke=0)
     c.setFillColor(RED)
-    c.rect(0, h - 45.5 * mm, w, 1.5 * mm, fill=1, stroke=0)
+    c.rect(0, h - 49.5 * mm, w, 1.5 * mm, fill=1, stroke=0)
 
+    c.setFillColor(GOLD)
+    c.setFont("Helvetica-Bold", 9)
+    c.drawString(20 * mm, h - 11 * mm, "RÉPUBLIQUE DÉMOCRATIQUE DU CONGO — MINISTÈRE DES SPORTS ET LOISIRS")
     c.setFillColor(colors.white)
-    c.setFont("Helvetica-Bold", 20)
-    c.drawString(20 * mm, h - 18 * mm, "FECODAS")
-    c.setFont("Helvetica", 10.5)
-    c.drawString(20 * mm, h - 25 * mm, "Fédération Congolaise de Danses Sportives — Affiliée WDSF")
+    c.setFont("Helvetica-Bold", 19)
+    c.drawString(20 * mm, h - 22 * mm, "FECODAS")
+    c.setFont("Helvetica", 10)
+    c.drawString(20 * mm, h - 29 * mm, "Fédération Congolaise de Danses Sportives — Affiliée WDSF")
     c.setFillColor(GOLD)
     c.setFont("Helvetica-Bold", 13)
-    c.drawRightString(w - 20 * mm, h - 18 * mm, "CARTE OFFICIELLE DE MEMBRE")
+    c.drawRightString(w - 20 * mm, h - 22 * mm, "CARTE OFFICIELLE DE MEMBRE")
     c.setFont("Helvetica-Bold", 11)
-    c.drawRightString(w - 20 * mm, h - 27 * mm, f"MATRICULE : {card_code}")
+    c.drawRightString(w - 20 * mm, h - 31 * mm, f"MATRICULE : {card_code}")
 
-    card_top = h - 58 * mm
+    card_top = h - 60 * mm
     card_h = 118 * mm
     c.setFillColor(LIGHT_BG)
     c.setStrokeColor(NAVY)
@@ -299,15 +335,27 @@ def generate_member_card_pdf(profile, verify_url: str, card_code: str) -> str:
     c.setFont("Helvetica-Bold", 10.5)
     c.drawString(info_x, y, f"{cat_map.get(profile.profile_category, profile.profile_category)} — {profile.sub_category or ''}")
 
-    val_ok = bool(profile.user and (profile.user.validator_approved or profile.user.role in ("president", "vice_president")))
+    is_direction = profile.profile_category == "direction"
+    user_role = profile.user.role if profile.user else ""
+    no_expiry = user_role in ("president", "vice_president", "secretaire_general")
+    clean_func = (profile.federation_function or profile.sub_category or "Membre affilié").replace("(Compte Privilégié)", "").strip()
+
     rows = [
         ("Matricule / Code :", card_code),
-        ("Fonction :", profile.federation_function or profile.sub_category or "Membre affilié"),
-        ("Club / Région :", profile.club.name if profile.club else (profile.attachment_region or "FECODAS Direct")),
-        ("Ville / Pays :", f"{profile.residence_city or 'Kinshasa'} ({profile.nationality or 'RDC'})"),
-        ("Habilitation :", "Validateur Habilité (Présidence)" if val_ok else "Membre / Consultation"),
-        ("Validité :", profile.license_valid_until.strftime("%d/%m/%Y") if profile.license_valid_until else f"31/12/{datetime.now().year}"),
+        ("Catégorie :", cat_map.get(profile.profile_category, profile.profile_category)),
+        ("Fonction :", clean_func),
+        ("Nationalité :", profile.nationality or "Congolaise (RDC)"),
     ]
+    # Direction Nationale members do NOT have club or city of attachment
+    if not is_direction:
+        if getattr(profile, "league_name", None):
+            rows.append(("Ligue :", profile.league_name))
+        rows.append(("Club :", profile.club.name if profile.club else "FECODAS Direct"))
+        rows.append(("Ville :", profile.residence_city or "RDC"))
+    # President, Vice-President & SG have NO expiration duration; all other member cards are valid 1 year
+    if not no_expiry:
+        valid_str = profile.license_valid_until.strftime("%d/%m/%Y") if profile.license_valid_until else "1 an"
+        rows.append(("Validité (1 an) :", f"Jusqu'au {valid_str}"))
     y -= 10 * mm
     for lbl, val in rows:
         c.setFillColor(MUTED)
@@ -323,6 +371,9 @@ def generate_member_card_pdf(profile, verify_url: str, card_code: str) -> str:
     c.setFillColor(MUTED)
     c.setFont("Helvetica", 7.5)
     c.drawCentredString(photo_x + 19 * mm, card_top - card_h + 10 * mm, "QR de vérification FECODAS")
+
+    # Official circular FECODAS stamp on member card (bottom-right inside card)
+    _draw_fecodas_stamp(c, w - 58 * mm, card_top - card_h + 8 * mm, size_mm=34)
 
     c.setFillColor(MUTED)
     c.setFont("Helvetica", 8)
@@ -408,12 +459,83 @@ def generate_receipt_pdf(payment, profile) -> str:
         c.setFont("Helvetica-Oblique", 9.5)
         c.drawString(22 * mm, y - 28 * mm, f"Note Trésorerie : {payment.treasurer_note[:90]}")
 
+    # Official FECODAS stamp on receipt
+    _draw_fecodas_stamp(c, w - 62 * mm, 32 * mm, size_mm=34)
+
     c.setFillColor(MUTED)
     c.setFont("Helvetica", 8.5)
-    c.drawString(22 * mm, 20 * mm, "Document comptable officiel FECODAS | Contact fédération : contact.fecodas@gmail.com")
+    c.drawString(22 * mm, 24 * mm, "Compte Bancaire Officiel : EquityBCDC — 00011150-511200274619204 (USD) | SWIFT : BCDCCDKIXXX")
+    c.drawString(22 * mm, 18 * mm, "Document comptable officiel FECODAS | Contact fédération : contact.fecodas@gmail.com")
     c.showPage()
     c.save()
     return filename
+
+
+def generate_rib_pdf(bank: dict) -> bytes:
+    """Generates an official FECODAS Bank RIB PDF (EquityBCDC) with official stamp."""
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=A4)
+    w, h = A4
+
+    c.setFillColor(NAVY)
+    c.rect(0, h - 44 * mm, w, 44 * mm, fill=1, stroke=0)
+    c.setFillColor(GOLD)
+    c.rect(0, h - 46.5 * mm, w, 2.5 * mm, fill=1, stroke=0)
+    c.setFillColor(RED)
+    c.rect(0, h - 48 * mm, w, 1.5 * mm, fill=1, stroke=0)
+
+    c.setFillColor(GOLD)
+    c.setFont("Helvetica-Bold", 9)
+    c.drawString(20 * mm, h - 11 * mm, "RÉPUBLIQUE DÉMOCRATIQUE DU CONGO — MINISTÈRE DES SPORTS ET LOISIRS")
+    c.setFillColor(colors.white)
+    c.setFont("Helvetica-Bold", 19)
+    c.drawString(20 * mm, h - 22 * mm, "FECODAS")
+    c.setFont("Helvetica", 10)
+    c.drawString(20 * mm, h - 29 * mm, "Fédération Congolaise de Danses Sportives — Affiliée WDSF")
+    c.setFillColor(GOLD)
+    c.setFont("Helvetica-Bold", 13)
+    c.drawRightString(w - 20 * mm, h - 22 * mm, "RELEVÉ D'IDENTITÉ BANCAIRE")
+    c.setFont("Helvetica-Bold", 10)
+    c.drawRightString(w - 20 * mm, h - 30 * mm, "COMPTE COURANT OFFICIEL (USD)")
+
+    y = h - 66 * mm
+    c.setFillColor(LIGHT_BG)
+    c.setStrokeColor(NAVY)
+    c.setLineWidth(1.2)
+    c.roundRect(18 * mm, y - 108 * mm, w - 36 * mm, 114 * mm, 4 * mm, fill=1, stroke=1)
+
+    rows = [
+        ("Banque :", bank.get("bank_name", "Equity Banque Commerciale Du Congo SA (EquityBCDC)")),
+        ("Adresse agence :", bank.get("bank_address", "15, Boulevard du 30 juin, Commune de la Gombe, Kinshasa, RDC")),
+        ("Titulaire du compte :", bank.get("bank_holder", "FEDERATION CONGOLAISE DE DANSES SPORTIVES")),
+        ("Compte Courant (USD) :", bank.get("bank_account", "00011150-511200274619204")),
+        ("Code SWIFT / BIC :", bank.get("bank_swift", "BCDCCDKIXXX")),
+        ("Correspondant USD :", bank.get("bank_corresp_usd", "CITI BANK US — CITIUS33XXX")),
+        ("Correspondant EUR/GBP/CHF :", bank.get("bank_corresp_eur", "COMMERZBANK — COBADEFFXXX")),
+    ]
+    ry = y - 8 * mm
+    for lbl, val in rows:
+        c.setFillColor(MUTED)
+        c.setFont("Helvetica-Bold", 9.5)
+        c.drawString(24 * mm, ry, lbl)
+        c.setFillColor(NAVY if "Compte" in lbl or "SWIFT" in lbl else SLATE)
+        c.setFont("Helvetica-Bold" if ("Compte" in lbl or "SWIFT" in lbl or "Titulaire" in lbl) else "Helvetica", 10)
+        c.drawString(76 * mm, ry, str(val)[:62])
+        ry -= 13.5 * mm
+
+    c.setFillColor(SLATE)
+    c.setFont("Helvetica", 9.5)
+    c.drawString(20 * mm, y - 122 * mm, "Instructions : indiquez votre Nom, Prénom et motif (ex: Licence FECODAS 2026) dans le libellé du virement,")
+    c.drawString(20 * mm, y - 128 * mm, "puis téléversez le bordereau / capture sur le portail FECODAS (onglet Paiements & Trésorerie).")
+
+    _draw_fecodas_stamp(c, w - 62 * mm, 36 * mm, size_mm=38)
+
+    c.setFillColor(MUTED)
+    c.setFont("Helvetica", 8.5)
+    c.drawString(20 * mm, 22 * mm, "FECODAS — Fédération Congolaise de Danses Sportives | Kinshasa, RDC | Contact : contact.fecodas@gmail.com")
+    c.showPage()
+    c.save()
+    return buf.getvalue()
 
 
 def generate_calendar_pdf(events: List, title: str = "Calendrier Officiel FECODAS & WDSF") -> bytes:

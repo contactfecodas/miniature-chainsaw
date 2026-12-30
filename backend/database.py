@@ -48,6 +48,7 @@ def run_lightweight_migrations():
         ("users", "validator_approved_at", "DATETIME"),
         ("member_profiles", "athlete_nickname", "VARCHAR(100)"),
         ("member_profiles", "official_matricule", "VARCHAR(40)"),
+        ("member_profiles", "league_name", "VARCHAR(120)"),
         ("member_profiles", "request_national_license", "BOOLEAN NOT NULL DEFAULT 1"),
         ("member_profiles", "request_international_license", "BOOLEAN NOT NULL DEFAULT 0"),
         ("license_applications", "request_national_license", "BOOLEAN NOT NULL DEFAULT 1"),

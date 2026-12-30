@@ -1,9 +1,11 @@
-const CACHE_NAME = 'fecodas-pwa-v12';
+const CACHE_NAME = 'fecodas-pwa-v14';
 const APP_SHELL = [
   '/',
   '/manifest.json',
   '/static/css/styles.css',
   '/static/icons/fecodas-logo.svg',
+  '/static/icons/fecodas-stamp.png',
+  '/static/icons/fecodas-stamp-light.png',
   '/static/js/i18n.js',
   '/static/js/api.js',
   '/static/js/views-core.js',
