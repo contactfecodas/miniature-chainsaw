@@ -21,9 +21,25 @@ async function refreshSession() {
 window.refreshSession = refreshSession;
 
 function navigate(route) {
+  closeMobileSidebar();
   window.location.hash = `#/${route}`;
 }
 window.navigate = navigate;
+
+function toggleMobileSidebar(forceOpen) {
+  const sb = document.getElementById('app-sidebar');
+  const bd = document.getElementById('sidebar-backdrop');
+  if (!sb || !bd) return;
+  const open = typeof forceOpen === 'boolean' ? forceOpen : !sb.classList.contains('open');
+  sb.classList.toggle('open', open);
+  bd.classList.toggle('open', open);
+}
+window.toggleMobileSidebar = toggleMobileSidebar;
+
+function closeMobileSidebar() {
+  toggleMobileSidebar(false);
+}
+window.closeMobileSidebar = closeMobileSidebar;
 
 function logout() {
   API.setToken(null);
@@ -95,8 +111,9 @@ async function renderApp() {
   const activeItem = navItems.find((i) => i.id === route) || navItems[0];
 
   root.innerHTML = `
+    <div id="sidebar-backdrop" class="sidebar-backdrop" onclick="closeMobileSidebar()"></div>
     <div class="app-shell">
-      <aside class="sidebar">
+      <aside id="app-sidebar" class="sidebar">
         <div class="brand-box">
           <img src="/static/icons/fecodas-logo.svg" alt="FECODAS" />
           <div>
@@ -105,6 +122,7 @@ async function renderApp() {
             <div class="brand-title" style="margin-top:2px;">FECODAS</div>
             <div class="brand-sub">Affiliée WDSF</div>
           </div>
+          <button class="sidebar-close-btn" type="button" aria-label="Fermer le menu" onclick="closeMobileSidebar()">✕</button>
         </div>
         <nav class="nav-list">
           ${navItems.map((item) => `
@@ -140,9 +158,12 @@ async function renderApp() {
 
       <div class="main-area">
         <header class="topbar">
-          <div>
-            <div style="font-size:0.68rem;font-weight:800;color:var(--royal);letter-spacing:0.5px;">RÉPUBLIQUE DÉMOCRATIQUE DU CONGO • MINISTÈRE DES SPORTS ET LOISIRS</div>
-            <div class="topbar-title">${activeItem.icon} ${esc(activeItem.label)}</div>
+          <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+            <button class="mobile-menu-btn" type="button" aria-label="Ouvrir le menu" onclick="toggleMobileSidebar(true)">☰</button>
+            <div style="min-width:0;">
+              <div style="font-size:0.64rem;font-weight:800;color:var(--royal);letter-spacing:0.4px;">RÉPUBLIQUE DÉMOCRATIQUE DU CONGO • MINISTÈRE DES SPORTS ET LOISIRS</div>
+              <div class="topbar-title">${activeItem.icon} ${esc(activeItem.label)}</div>
+            </div>
           </div>
           <div class="topbar-actions">
             ${permissions.is_admin ? `<span class="badge badge-navy" style="border:1px solid var(--gold);color:#FDE68A;">🛡️ ADMINISTRATEUR</span>` : ''}
@@ -159,12 +180,16 @@ async function renderApp() {
     </div>
 
     <nav class="mobile-nav">
-      ${navItems.slice(0, 5).map((item) => `
+      ${navItems.slice(0, 4).map((item) => `
         <button class="${item.id === activeItem.id ? 'active' : ''}" onclick="navigate('${item.id}')">
           <span class="m-ico">${item.icon}</span>
           <span>${esc(item.label.split(' ')[0])}</span>
         </button>
       `).join('')}
+      <button type="button" onclick="toggleMobileSidebar(true)">
+        <span class="m-ico">☰</span>
+        <span>Menu</span>
+      </button>
     </nav>
   `;
 
