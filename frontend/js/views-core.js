@@ -10,6 +10,8 @@ window.ViewsCore = {
         <div class="auth-card">
           <div class="auth-header">
             <img src="/static/icons/fecodas-logo.svg" alt="FECODAS" />
+            <div style="font-size:0.74rem;font-weight:800;color:var(--navy);letter-spacing:0.6px;margin-top:6px;">RÉPUBLIQUE DÉMOCRATIQUE DU CONGO</div>
+            <div style="font-size:0.7rem;font-weight:700;color:var(--royal);letter-spacing:0.4px;margin-bottom:4px;">MINISTÈRE DES SPORTS ET LOISIRS</div>
             <h1>FECODAS — Portail Fédéral</h1>
             <p>${esc(t('app_subtitle'))}</p>
           </div>
@@ -105,10 +107,18 @@ window.ViewsCore = {
               <div class="form-group">
                 <label class="form-label">Catégorie principale *</label>
                 <select class="form-control" name="profile_category" id="reg-cat-sel">
-                  <option value="danseur">Danseur / Athlète</option>
+                  <option value="danseur">Danseur / Athlète / Artiste</option>
                   <option value="staff_technique">Staff Technique (DT, DT Adjoint, Coach National, Coach Adjoint, Juge, Interprète...)</option>
                   <option value="staff_medical">Staff Médical (Médecin, Kiné, Infirmier, Préparateur physique...)</option>
                   <option value="direction">Direction (SG, SG Adjoint, Trésorier, Commission...)</option>
+                </select>
+              </div>
+              <div class="form-group" id="reg-dancer-func-box">
+                <label class="form-label">Fonction *</label>
+                <select class="form-control" name="sub_category">
+                  <option value="Danseur / Athlète">Danseur / Athlète</option>
+                  <option value="Artiste">Artiste</option>
+                  <option value="Artiste Danseur">Artiste Danseur</option>
                 </select>
               </div>
               <div class="form-group hidden" id="reg-role-box">
@@ -358,13 +368,16 @@ window.ViewsCore = {
       }
     };
 
-    // Toggle requested_role & league_name selectors based on category
+    // Toggle requested_role, dancer function & league_name selectors based on category
     const regCatSel = document.getElementById('reg-cat-sel');
     const regRoleBox = document.getElementById('reg-role-box');
+    const regDancerFuncBox = document.getElementById('reg-dancer-func-box');
     const regLeagueBox = document.getElementById('reg-league-box');
     if (regCatSel && regRoleBox) {
       regCatSel.onchange = () => {
-        regRoleBox.classList.toggle('hidden', regCatSel.value === 'danseur');
+        const isDancer = regCatSel.value === 'danseur';
+        regRoleBox.classList.toggle('hidden', isDancer);
+        if (regDancerFuncBox) regDancerFuncBox.classList.toggle('hidden', !isDancer);
         if (regLeagueBox) {
           regLeagueBox.classList.toggle('hidden', regCatSel.value === 'direction');
         }
@@ -388,6 +401,7 @@ window.ViewsCore = {
             first_name: fd.get('first_name'),
             last_name: fd.get('last_name'),
             profile_category: cat,
+            sub_category: cat === 'danseur' ? (fd.get('sub_category') || 'Danseur / Athlète') : null,
             requested_role: cat === 'danseur' ? null : fd.get('requested_role'),
             league_name: cat === 'direction' ? null : ((fd.get('league_name') || '').trim() || null),
             email,
@@ -594,11 +608,12 @@ window.ViewsCore = {
             </div>
 
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">
-              <button class="btn btn-royal btn-sm" onclick="navigate('card')">📱 Ma Carte Mobile (QR &amp; Hors-ligne)</button>
+              <button class="btn btn-royal btn-sm" onclick="navigate('card')">📱 Ma Carte Mobile</button>
               <button class="btn btn-primary btn-sm" onclick="navigate('profile')">Compléter mon profil</button>
               <button class="btn btn-gold btn-sm" onclick="navigate('licenses')">Demander / Suivre ma licence</button>
               ${myOwnApproved ? `<a class="btn btn-success btn-sm" href="${API.downloadUrl('/api/licenses/' + myOwnApproved.id + '/pdf')}" target="_blank">PDF Officiel</a>` : ''}
-              ${(profile.license_number || profile.official_matricule) ? `<a class="btn btn-outline btn-sm" href="#/verify/${encodeURIComponent(profile.license_number || profile.official_matricule)}">Vérif. QR</a>` : ''}
+              ${!isOfficial && !myOwnApproved ? `<button class="btn btn-outline btn-sm" onclick="navigate('finance')">💳 Passer au paiement</button>` : ''}
+              ${(myOwnApproved || (isOfficial && profile.official_matricule)) ? `<a class="btn btn-outline btn-sm" href="#/verify/${encodeURIComponent(profile.license_number || profile.official_matricule)}">Vérif. QR</a>` : ''}
             </div>
           </div>
 
@@ -903,6 +918,9 @@ window.ViewsCore = {
                 <label class="form-label">Fonction exacte (affichée sur votre carte de membre) *</label>
                 <input class="form-control" name="federation_function" list="func-list" value="${esc((profile.federation_function || '').replace(/\(Compte Privilégié\)/gi, '').trim())}" placeholder="Ex: Président, Vice-Président, SG, Président de la Ligue, Secrétaire de la Ligue, Coach..." ${roAttr} />
                 <datalist id="func-list">
+                  <option value="Artiste"></option>
+                  <option value="Artiste Danseur"></option>
+                  <option value="Danseur / Athlète"></option>
                   <option value="Président"></option>
                   <option value="Vice-Président"></option>
                   <option value="Secrétaire Général"></option>
@@ -1120,16 +1138,16 @@ window.ViewsCore = {
             <div>
               <div class="card-title">Circuit Officiel de Validation des Licences &amp; Cartes (Validité 1 an)</div>
               <div class="card-subtitle">
-                <b>1. Président de la Ligue (Ligues) / Directeur Technique (Ligue de Kinshasa) / Coach National</b> → <b>2. SG / Président National / Vice-Président National</b> → <b>Paiement &amp; Envoi Licence</b>
+                <b>1ère validation : En Province → Président de la Ligue | À Kinshasa → Directeur Technique</b> → <b>2ème validation : SG / Président National / Vice-Président National</b> → <b>Paiement &amp; Licence</b>
               </div>
             </div>
             ${permissions.can_write ? `<button class="btn btn-gold" id="btn-new-license-app">+ Nouvelle demande de licence ${new Date().getFullYear()}</button>` : ''}
           </div>
           <div class="stepper">
-            <div class="step-pill done"><b>0. Soumission</b><br/>Accusé instantané + Alerte Ligue, DT, SG, VP &amp; Président</div>
-            <div class="step-pill active"><b>1. Étape 1 (Ligue / Technique)</b><br/>Président de la Ligue / DT (Kinshasa) / Coach National</div>
+            <div class="step-pill done"><b>0. Soumission</b><br/>Accusé instantané + Alerte Province / Kinshasa</div>
+            <div class="step-pill active"><b>1. Étape 1 (Province / Kinshasa)</b><br/>Province : Président de la Ligue<br/>Kinshasa : Directeur Technique</div>
             <div class="step-pill"><b>2. Étape 2 (Validation Nationale)</b><br/>SG / Président National / Vice-Président National</div>
-            <div class="step-pill"><b>3. Paiement &amp; Licence (1 an)</b><br/>Mail/WA Paiement → Confirmation → Licence FCD + QR</div>
+            <div class="step-pill"><b>3. Paiement &amp; Licence (1 an)</b><br/>Téléchargement débloqué uniquement après paiement</div>
           </div>
         </div>
 
@@ -1196,7 +1214,10 @@ window.ViewsCore = {
                     ? `<a class="btn btn-outline btn-sm" href="${API.downloadUrl('/api/members/' + a.profile_id + '/id-document')}" target="_blank">🪪 Voir pièce ID chiffrée</a>` : ''}
 
                   ${permissions.can_validate_step1 && isStep1Pending
-                    ? `<button class="btn btn-royal btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'validate-step1', 'Étape 1 — Validation Président de la Ligue / DT / Coach National')">✓ Valider / Refuser (Étape 1)</button>` : ''}
+                    ? `<button class="btn btn-royal btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'validate-step1', 'Étape 1 — Province : Président de la Ligue | Kinshasa : Directeur Technique')">✓ Valider / Refuser (Étape 1)</button>` : ''}
+
+                  ${permissions.can_invalidate_licenses && a.status === 'approved'
+                    ? `<button class="btn btn-danger btn-sm" onclick="ViewsCore.invalidateLicense(${a.id})">✗ Invalider / Révoquer Licence</button>` : ''}
 
                   ${permissions.can_validate_step2 && isStep2Pending
                     ? `<button class="btn btn-gold btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'validate-step2', 'Étape 2 — Confirmation Président / Vice-Président / SG (Envoi lien paiement)')">★ Valider Étape 2 &amp; Demander Paiement</button>` : ''}
@@ -1308,6 +1329,21 @@ window.ViewsCore = {
       }
     } catch (err) {
       container.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`;
+    }
+  },
+
+  async invalidateLicense(appId) {
+    const reason = prompt('Motif d\'invalidation / révocation de cette licence :');
+    if (reason === null) return;
+    try {
+      await API.request(`/api/licenses/${appId}/invalidate`, {
+        method: 'POST',
+        body: JSON.stringify({ comment: reason || 'Licence invalidée par l\'autorité fédérale.' })
+      });
+      showToast('Licence invalidée et membre notifié.', 'success');
+      this.renderLicenses(document.getElementById('page-content'));
+    } catch (err) {
+      showToast(err.message, 'error');
     }
   },
 
@@ -1520,6 +1556,7 @@ window.ViewsCore = {
     const isOfficial = card.card_type === 'official_member';
     const isDirectionNational = !!card.is_direction_national || card.category === 'direction';
     const noExpiry = !!card.no_expiry || ['president', 'vice_president', 'secretaire_general'].includes(card.role);
+    const canDownload = card.can_download_license !== false;
     const countryHeader = card.country_header || 'RÉPUBLIQUE DÉMOCRATIQUE DU CONGO';
     const ministryHeader = card.ministry_header || 'MINISTÈRE DES SPORTS ET LOISIRS';
     const cleanFunction = (card.function || card.sub_category || t('role_' + card.role))
@@ -1529,6 +1566,12 @@ window.ViewsCore = {
 
     container.innerHTML = `
       ${fromCache ? `<div class="alert alert-warn">📴 Mode hors-ligne : affichage de votre carte enregistrée en mémoire locale du téléphone.</div>` : ''}
+      ${!canDownload ? `
+        <div class="alert alert-danger" style="max-width:460px;margin:0 auto 14px;">
+          <b>🔒 Téléchargement de licence verrouillé — Paiement requis</b><br/>
+          Un danseur / artiste ne peut pas télécharger sa licence (PDF ou Image) tant que son dossier n'est pas validé et son <b>paiement confirmé</b> par la Trésorerie FECODAS.
+        </div>
+      ` : ''}
 
       <div style="max-width:460px;margin:0 auto;">
         <div class="license-visual" id="mobile-wallet-card" style="padding:20px;box-shadow:var(--shadow-lg);">
@@ -1544,8 +1587,8 @@ window.ViewsCore = {
                 <div style="font-size:0.68rem;color:#CBD5E1;">FECODAS • Affiliée WDSF</div>
               </div>
             </div>
-            <span class="badge ${card.license_status === 'approved' || card.official_matricule ? 'badge-green' : 'badge-gold'}">
-              ${card.license_status === 'approved' || card.official_matricule ? '✓ ACTIVE' : esc(card.license_status)}
+            <span class="badge ${canDownload && (card.license_status === 'approved' || card.official_matricule) ? 'badge-green' : 'badge-gold'}">
+              ${canDownload && (card.license_status === 'approved' || card.official_matricule) ? '✓ ACTIVE' : '🔒 PAIEMENT REQUIS'}
             </span>
           </div>
 
@@ -1563,7 +1606,7 @@ window.ViewsCore = {
 
           <div style="background:rgba(255,255,255,0.1);border-radius:10px;padding:10px 12px;margin-top:14px;">
             <div style="font-size:0.7rem;color:#CBD5E1;text-transform:uppercase;">${codeLabel}</div>
-            <div class="license-num" style="font-size:1.08rem;word-break:break-all;">${esc(card.card_code)}</div>
+            <div class="license-num" style="font-size:1.08rem;word-break:break-all;">${esc(canDownload ? card.card_code : 'EN ATTENTE DE PAIEMENT')}</div>
             ${card.official_matricule && card.license_number ? `<div style="font-size:0.76rem;color:#FDE68A;">Matricule : ${esc(card.official_matricule)}</div>` : ''}
             ${card.wdsf_license_id ? `<div style="font-size:0.76rem;color:#E2E8F0;">ID WDSF : ${esc(card.wdsf_license_id)}</div>` : ''}
           </div>
@@ -1578,38 +1621,57 @@ window.ViewsCore = {
                 ${card.city ? `<div><b>Ville :</b> ${esc(card.city)}</div>` : ''}
                 ${(card.disciplines && card.disciplines.length) ? `<div><b>Disciplines :</b> ${esc(card.disciplines.join(', '))}</div>` : ''}
               `}
-              ${!noExpiry && card.valid_until ? `<div><b>Validité (1 an) :</b> jusqu'au ${fmtDate(card.valid_until)}</div>` : ''}
+              ${!noExpiry && card.valid_until && canDownload ? `<div><b>Validité (1 an) :</b> jusqu'au ${fmtDate(card.valid_until)}</div>` : ''}
               ${isOfficial && !isDirectionNational ? `<div><b>Validation :</b> ${card.validator_approved ? '✓ Compte validé' : '⏳ En attente'}</div>` : ''}
             </div>
             <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
-              <img src="/static/icons/fecodas-stamp-light.png" alt="Cachet Officiel FECODAS" style="width:78px;height:78px;object-fit:contain;opacity:0.92;filter:drop-shadow(0 2px 4px rgba(0,0,0,0.35));" />
-              <div style="background:#FFF;padding:6px;border-radius:10px;text-align:center;">
-                <img id="mobile-card-qr" src="${card.qr_data_uri}" style="width:88px;height:88px;display:block;" alt="QR Code" />
-                <div style="color:var(--navy);font-size:0.6rem;font-weight:800;margin-top:2px;">SCANNER QR</div>
-              </div>
+              <img src="/static/icons/fecodas-stamp-light.png" alt="Cachet Officiel FECODAS" style="width:78px;height:78px;object-fit:contain;opacity:${canDownload ? '0.92' : '0.35'};filter:drop-shadow(0 2px 4px rgba(0,0,0,0.35));" />
+              ${canDownload && card.qr_data_uri ? `
+                <div style="background:#FFF;padding:6px;border-radius:10px;text-align:center;">
+                  <img id="mobile-card-qr" src="${card.qr_data_uri}" style="width:88px;height:88px;display:block;" alt="QR Code" />
+                  <div style="color:var(--navy);font-size:0.6rem;font-weight:800;margin-top:2px;">SCANNER QR</div>
+                </div>
+              ` : `
+                <div style="background:rgba(255,255,255,0.12);border:1px dashed #FDE68A;padding:12px 10px;border-radius:10px;text-align:center;width:96px;">
+                  <div style="font-size:1.3rem;">🔒</div>
+                  <div style="color:#FDE68A;font-size:0.62rem;font-weight:800;margin-top:4px;">QR BLOQUÉ<br/>AVANT PAIEMENT</div>
+                </div>
+              `}
             </div>
           </div>
         </div>
 
         <div class="card" style="margin-top:14px;">
-          <div class="card-title" style="margin-bottom:8px;">Emporter votre carte sur votre téléphone</div>
-          <div class="card-subtitle" style="margin-bottom:12px;">
-            Votre carte est déjà sauvegardée en mémoire hors-ligne. Vous pouvez aussi l'enregistrer dans votre galerie photo ou en PDF :
-          </div>
-          <div style="display:flex;flex-direction:column;gap:8px;">
-            <button class="btn btn-primary btn-block" id="btn-save-card-png" type="button">📸 Enregistrer la Carte en Image (Galerie Mobile PNG)</button>
-            <a class="btn btn-gold btn-block" href="${API.downloadUrl(card.pdf_url)}" target="_blank">📄 Télécharger la Carte Officielle en PDF</a>
-            <a class="btn btn-outline btn-block" href="#/verify/${encodeURIComponent(card.card_code)}">🔍 Ouvrir la page publique de vérification QR</a>
-          </div>
-          <div class="alert" style="margin-top:12px;margin-bottom:0;font-size:0.78rem;">
-            <b>Astuce Smartphone (Android / iPhone) :</b> Ajoutez ce site sur l'écran d'accueil de votre téléphone (<i>Installer l'application</i> dans Chrome ou <i>Partager → Sur l'écran d'accueil</i> dans Safari) pour ouvrir votre carte FECODAS en 1 clic même sans connexion internet !
-          </div>
+          ${canDownload ? `
+            <div class="card-title" style="margin-bottom:8px;">Emporter votre carte sur votre téléphone</div>
+            <div class="card-subtitle" style="margin-bottom:12px;">
+              Votre carte est déjà sauvegardée en mémoire hors-ligne. Vous pouvez aussi l'enregistrer dans votre galerie photo ou en PDF :
+            </div>
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              <button class="btn btn-primary btn-block" id="btn-save-card-png" type="button">📸 Enregistrer la Carte en Image (Galerie Mobile PNG)</button>
+              <a class="btn btn-gold btn-block" href="${API.downloadUrl(card.pdf_url)}" target="_blank">📄 Télécharger la Carte Officielle en PDF</a>
+              <a class="btn btn-outline btn-block" href="#/verify/${encodeURIComponent(card.card_code)}">🔍 Ouvrir la page publique de vérification QR</a>
+            </div>
+            <div class="alert" style="margin-top:12px;margin-bottom:0;font-size:0.78rem;">
+              <b>Astuce Smartphone (Android / iPhone) :</b> Ajoutez ce site sur l'écran d'accueil de votre téléphone (<i>Installer l'application</i> dans Chrome ou <i>Partager → Sur l'écran d'accueil</i> dans Safari) pour ouvrir votre carte FECODAS en 1 clic même sans connexion internet !
+            </div>
+          ` : `
+            <div class="card-title" style="margin-bottom:8px;">🔒 Finalisez votre paiement pour débloquer votre licence</div>
+            <div class="card-subtitle" style="margin-bottom:12px;">
+              Une fois votre demande validée et votre paiement confirmé (virement bancaire EquityBCDC ou Mobile Money), votre numéro officiel FCD, votre QR Code et le téléchargement PDF / Image seront immédiatement activés.
+            </div>
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              <button class="btn btn-gold btn-block" type="button" onclick="navigate('finance')">💳 Passer au paiement (RIB EquityBCDC / Mobile Money)</button>
+              <button class="btn btn-outline btn-block" type="button" onclick="navigate('licenses')">🏅 Suivre ma demande de licence</button>
+            </div>
+          `}
         </div>
       </div>
     `;
 
-    // Client-side Canvas PNG generator to save card directly to phone photo gallery
-    document.getElementById('btn-save-card-png').onclick = () => {
+    // Client-side Canvas PNG generator to save card directly to phone photo gallery (ONLY when payment cleared)
+    const btnSavePng = document.getElementById('btn-save-card-png');
+    if (btnSavePng) btnSavePng.onclick = () => {
       const c = document.createElement('canvas');
       c.width = 960;
       c.height = 640;

@@ -51,8 +51,9 @@ async function renderApp() {
         <div style="display:flex;align-items:center;gap:10px;">
           <img src="/static/icons/fecodas-logo.svg" style="width:38px;height:38px;" alt="FECODAS" />
           <div>
+            <div style="font-size:0.7rem;color:#FDE68A;font-weight:800;letter-spacing:0.6px;">RÉPUBLIQUE DÉMOCRATIQUE DU CONGO • MINISTÈRE DES SPORTS ET LOISIRS</div>
             <div style="font-weight:800;font-size:1.05rem;">FECODAS — Calendrier Officiel Public</div>
-            <div style="font-size:0.78rem;color:#CBD5E1;">Ministère des Sports • CNO • WDSF • Contact : <a href="mailto:contact.fecodas@gmail.com" style="color:#FDE68A;">contact.fecodas@gmail.com</a></div>
+            <div style="font-size:0.78rem;color:#CBD5E1;">Fédération Congolaise de Danses Sportives • CNO • WDSF • Contact : <a href="mailto:contact.fecodas@gmail.com" style="color:#FDE68A;">contact.fecodas@gmail.com</a></div>
           </div>
         </div>
         <a href="#/login" class="btn btn-gold btn-sm">Accès Portail Membre</a>
@@ -83,6 +84,7 @@ async function renderApp() {
     { id: 'finance', icon: '💳', label: t('nav_finance'), show: true },
     { id: 'registry', icon: '📖', label: t('nav_registry'), show: permissions.can_view_registry },
     { id: 'members', icon: '👥', label: t('nav_members'), show: permissions.can_view_members },
+    { id: 'rights', icon: '🔑', label: t('nav_rights'), show: permissions.can_manage_rights },
     { id: 'messaging', icon: '💬', label: t('nav_messaging'), show: true },
     { id: 'admin', icon: '⚙️', label: t('nav_admin'), show: permissions.can_view_audit || permissions.can_admin }
   ].filter((i) => i.show);
@@ -95,8 +97,10 @@ async function renderApp() {
         <div class="brand-box">
           <img src="/static/icons/fecodas-logo.svg" alt="FECODAS" />
           <div>
-            <div class="brand-title">FECODAS</div>
-            <div class="brand-sub">WDSF • RD Congo</div>
+            <div style="font-size:0.62rem;color:#FDE68A;font-weight:800;letter-spacing:0.4px;line-height:1.2;">RÉPUBLIQUE DÉMOCRATIQUE DU CONGO</div>
+            <div style="font-size:0.6rem;color:#E2E8F0;font-weight:700;line-height:1.2;">Ministère des Sports et Loisirs</div>
+            <div class="brand-title" style="margin-top:2px;">FECODAS</div>
+            <div class="brand-sub">Affiliée WDSF</div>
           </div>
         </div>
         <nav class="nav-list">
@@ -129,7 +133,10 @@ async function renderApp() {
 
       <div class="main-area">
         <header class="topbar">
-          <div class="topbar-title">${activeItem.icon} ${esc(activeItem.label)}</div>
+          <div>
+            <div style="font-size:0.68rem;font-weight:800;color:var(--royal);letter-spacing:0.5px;">RÉPUBLIQUE DÉMOCRATIQUE DU CONGO • MINISTÈRE DES SPORTS ET LOISIRS</div>
+            <div class="topbar-title">${activeItem.icon} ${esc(activeItem.label)}</div>
+          </div>
           <div class="topbar-actions">
             ${user.access_mode === 'read_only' ? `<span class="badge badge-gold">🔒 ${esc(t('read_only_badge'))}</span>` : ''}
             <button id="btn-install-pwa" class="btn btn-gold btn-sm ${window.AppState.deferredInstallPrompt ? '' : 'hidden'}">📲 Installer l'App</button>
@@ -173,6 +180,7 @@ async function renderApp() {
     case 'finance': return ViewsModules.renderFinance(content);
     case 'registry': return ViewsModules.renderRegistry(content);
     case 'members': return ViewsModules.renderMembers(content);
+    case 'rights': return ViewsModules.renderRightsManager(content);
     case 'messaging': return ViewsModules.renderMessaging(content);
     case 'admin': return ViewsModules.renderAdmin(content);
     default: return ViewsCore.renderDashboard(content);

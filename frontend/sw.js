@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fecodas-pwa-v14';
+const CACHE_NAME = 'fecodas-pwa-v16';
 const APP_SHELL = [
   '/',
   '/manifest.json',

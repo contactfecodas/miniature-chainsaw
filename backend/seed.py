@@ -136,6 +136,8 @@ def seed_database(db: Session) -> None:
             access_mode="read_write",
             account_status="active",
             validator_approved=True,
+            can_validate_licenses=True,
+            can_validate_member_cards=True,
             validator_approved_at=datetime.now(timezone.utc),
         )
         db.add(u)
@@ -174,6 +176,10 @@ def seed_database(db: Session) -> None:
 
     # Clean up any legacy "(Compte Privilégié)" text or club/city/validity on President/VP/SG accounts
     for top_u in db.query(User).filter(User.role.in_(["president", "vice_president", "secretaire_general"])).all():
+        if top_u.role in ("president", "vice_president"):
+            top_u.can_validate_licenses = True
+            top_u.can_validate_member_cards = True
+            top_u.validator_approved = True
         if top_u.profile:
             if top_u.profile.federation_function and "Privilégié" in top_u.profile.federation_function:
                 top_u.profile.federation_function = "Président National" if top_u.role == "president" else ("Vice-Président National" if top_u.role == "vice_president" else "Secrétaire Général")

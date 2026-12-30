@@ -16,9 +16,15 @@ from backend.models import (
     AuditLog,
     LicenseApplication,
     MemberProfile,
+    Payment,
     User,
 )
-from backend.schemas import LicenseSubmitRequest, ValidationDecisionRequest
+from backend.schemas import (
+    CardValidationRequest,
+    LicenseInvalidateRequest,
+    LicenseSubmitRequest,
+    ValidationDecisionRequest,
+)
 from backend.security import (
     create_validation_token,
     decode_validation_token,
@@ -521,8 +527,16 @@ def list_license_applications(
         joinedload(LicenseApplication.profile).joinedload(MemberProfile.user),
     )
 
-    if user.role == "danseur":
+    if user.role == "danseur" and not user.can_validate_licenses:
         query = query.join(MemberProfile).filter(MemberProfile.user_id == user.id)
+    elif user.role == "danseur" and user.can_validate_licenses:
+        my_league = user.profile.league_name if user.profile else None
+        if my_league:
+            query = query.join(MemberProfile).filter(
+                (MemberProfile.league_name == my_league) | (MemberProfile.user_id == user.id)
+            )
+        else:
+            query = query.join(MemberProfile).filter((MemberProfile.profile_category == "danseur") | (MemberProfile.user_id == user.id))
     elif user.role in ("president_ligue", "secretaire_ligue", "dt_ligue"):
         my_league = user.profile.league_name if user.profile else None
         if my_league:
@@ -553,6 +567,16 @@ def list_license_applications(
     return [serialize_application(a, db, include_tokens=show_tokens) for a in apps]
 
 
+def _is_kinshasa_dossier(profile: MemberProfile) -> bool:
+    """Kinshasa = 1ère validation par le Directeur Technique; Province = 1ère validation par le Président de la Ligue."""
+    if profile.league_name and profile.league_name.strip():
+        return "kinshasa" in profile.league_name.lower()
+    city = (profile.residence_city or (profile.club.city if profile.club else "") or "").strip().lower()
+    if not city:
+        return True
+    return "kinshasa" in city
+
+
 @router.post("/{app_id}/validate-step1")
 @router.post("/{app_id}/validate-dt")
 @router.post("/{app_id}/validate-coach")
@@ -560,15 +584,23 @@ def validate_step1(
     app_id: int,
     payload: ValidationDecisionRequest,
     request: Request,
-    user: User = Depends(require_roles(
-        "president_ligue", "dt_ligue",
-        "directeur_technique", "directeur_technique_adjoint", "coach_national",
-        "president", "vice_president",
-        write_required=True, validator_required=True,
-    )),
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Step 1 validation: Président de la Ligue (for leagues) or Directeur Technique / DT Adjoint / Coach National (Kinshasa & National)."""
+    """
+    Step 1 validation:
+    - En Province : par le Président de la Ligue (doté du droit can_validate_licenses par Président/VP)
+    - À Kinshasa : par le Directeur Technique (doté du droit can_validate_licenses par Président/VP)
+    - Ou par le Président / Vice-Président / membre expressément habilité par le Président/VP.
+    """
+    require_write_access(user)
+    is_top = user.role in ("president", "vice_president")
+    if not is_top and not bool(user.can_validate_licenses):
+        raise HTTPException(
+            status_code=403,
+            detail="Droit refusé : le Président ou le Vice-Président doit vous attribuer le droit de validation des licences.",
+        )
+
     app = (
         db.query(LicenseApplication)
         .options(
@@ -583,9 +615,33 @@ def validate_step1(
         raise HTTPException(status_code=404, detail="Demande introuvable.")
     if app.status not in ("pending_step1", "pending_coach", "pending_dt"):
         raise HTTPException(status_code=400, detail=f"Cette demande n'est pas en attente de la 1ère validation (statut actuel : {app.status}).")
-    if user.role in ("president_ligue", "dt_ligue") and user.profile and user.profile.league_name:
-        if app.profile.league_name and app.profile.league_name != user.profile.league_name:
-            raise HTTPException(status_code=403, detail=f"Vous ne pouvez valider que les dossiers de votre ligue ({user.profile.league_name}).")
+
+    # Enforce strict geographic Step 1 rule (unless President or Vice-President supervises directly)
+    if not is_top:
+        is_kin = _is_kinshasa_dossier(app.profile)
+        if is_kin:
+            # Kinshasa -> Directeur Technique (not a provincial League President)
+            if user.role in ("president_ligue", "dt_ligue"):
+                my_lg = (user.profile.league_name if user.profile else "") or ""
+                if "kinshasa" not in my_lg.lower():
+                    raise HTTPException(
+                        status_code=403,
+                        detail="À Kinshasa, la 1ère validation de la licence doit être effectuée par le Directeur Technique.",
+                    )
+        else:
+            # Province -> Président de la Ligue de cette province
+            prov_label = app.profile.league_name or app.profile.residence_city or "Province"
+            if user.role in ("directeur_technique", "directeur_technique_adjoint", "coach_national"):
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"En province ({prov_label}), la 1ère validation de la licence doit être effectuée par le Président de la Ligue.",
+                )
+            if user.profile and user.profile.league_name and app.profile.league_name:
+                if user.profile.league_name != app.profile.league_name:
+                    raise HTTPException(
+                        status_code=403,
+                        detail=f"Vous ne pouvez valider que les dossiers de votre ligue ({user.profile.league_name}).",
+                    )
 
     _execute_step1(
         db, app, payload.decision, payload.comment,
@@ -594,6 +650,130 @@ def validate_step1(
     )
     db.commit()
     return serialize_application(app, db, include_tokens=True)
+
+
+@router.post("/{app_id}/invalidate")
+def invalidate_license_application(
+    app_id: int,
+    payload: LicenseInvalidateRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Allows President, Vice-President, or any validator granted `can_validate_licenses` to invalidate/revoke a license."""
+    require_write_access(user)
+    is_top = user.role in ("president", "vice_president")
+    if not is_top and not bool(user.can_validate_licenses):
+        raise HTTPException(
+            status_code=403,
+            detail="Droit refusé : vous devez disposer du droit de validation/invalidation des licences attribué par le Président ou Vice-Président.",
+        )
+
+    app = (
+        db.query(LicenseApplication)
+        .options(joinedload(LicenseApplication.profile).joinedload(MemberProfile.user))
+        .filter(LicenseApplication.id == app_id)
+        .first()
+    )
+    if not app:
+        raise HTTPException(status_code=404, detail="Dossier de licence introuvable.")
+
+    now = datetime.now(timezone.utc)
+    reason = (payload.comment or "Licence invalidée par l'autorité fédérale.").strip()
+    app.status = "revoked"
+    app.rejected_by = user.id
+    app.rejected_at = now
+    app.rejection_reason = reason
+    app.profile.license_status = "revoked"
+
+    notify_member(
+        db, app.profile,
+        f"[FECODAS] Invalidation de votre licence ({app.license_number or '#' + str(app.id)})",
+        f"Bonjour {app.profile.first_name}, votre licence FECODAS a été invalidée / suspendue par {_actor_label(user)}. Motif : {reason}",
+        channel_override=app.response_channel or None,
+        related_entity=f"license:{app.id}",
+    )
+    db.add(AuditLog(
+        actor_user_id=user.id,
+        actor_name=_actor_label(user),
+        actor_role=user.role,
+        action="LICENSE_INVALIDATED",
+        target_type="license_application",
+        target_id=str(app.id),
+        details=f"Licence {app.license_number or '#' + str(app.id)} invalidée. Motif : {reason}",
+        ip_address=request.client.host if request.client else None,
+    ))
+    db.commit()
+    return serialize_application(app, db)
+
+
+@router.post("/member/{profile_id}/card-decision")
+def validate_or_invalidate_member_card(
+    profile_id: int,
+    payload: CardValidationRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Allows President, Vice-President, or any member granted `can_validate_member_cards` to validate or invalidate a member card."""
+    require_write_access(user)
+    is_top = user.role in ("president", "vice_president")
+    if not is_top and not bool(user.can_validate_member_cards):
+        raise HTTPException(
+            status_code=403,
+            detail="Droit refusé : le Président ou le Vice-Président doit vous attribuer le droit de validation des cartes de membre.",
+        )
+
+    profile = (
+        db.query(MemberProfile)
+        .options(joinedload(MemberProfile.user))
+        .filter(MemberProfile.id == profile_id)
+        .first()
+    )
+    if not profile:
+        raise HTTPException(status_code=404, detail="Membre introuvable.")
+    target_role = profile.user.role if profile.user else "danseur"
+    if not is_top and target_role in ("president", "vice_president"):
+        raise HTTPException(status_code=403, detail="Impossible de modifier la carte de la Présidence ou Vice-Présidence.")
+
+    if payload.decision == "validate":
+        profile.license_status = "approved"
+        if target_role in ("president", "vice_president", "secretaire_general"):
+            profile.license_valid_until = None
+        else:
+            profile.license_valid_until = date.today() + timedelta(days=365)
+        if target_role != "danseur":
+            ensure_official_matricule(db, profile)
+        action = "MEMBER_CARD_VALIDATED"
+        msg = f"Bonjour {profile.first_name}, votre carte officielle de membre FECODAS a été VALIDÉE par {_actor_label(user)}. {payload.comment or ''}".strip()
+    else:
+        profile.license_status = "revoked"
+        action = "MEMBER_CARD_INVALIDATED"
+        msg = f"Bonjour {profile.first_name}, votre carte de membre FECODAS a été INVALIDÉE / SUSPENDUE par {_actor_label(user)}. Motif : {payload.comment or 'Décision fédérale'}"
+
+    notify_member(
+        db, profile,
+        "[FECODAS] Validation de votre carte de membre" if payload.decision == "validate" else "[FECODAS] Invalidation de votre carte de membre",
+        msg,
+        related_entity=f"member_card:{profile.id}",
+    )
+    db.add(AuditLog(
+        actor_user_id=user.id,
+        actor_name=_actor_label(user),
+        actor_role=user.role,
+        action=action,
+        target_type="member_profile",
+        target_id=str(profile.id),
+        details=f"Carte membre #{profile.id} ({profile.first_name} {profile.last_name}) → {payload.decision}. {payload.comment or ''}".strip(),
+        ip_address=request.client.host if request.client else None,
+    ))
+    db.commit()
+    return {
+        "profile_id": profile.id,
+        "license_status": profile.license_status,
+        "official_matricule": profile.official_matricule,
+        "valid_until": profile.license_valid_until.isoformat() if profile.license_valid_until else None,
+    }
 
 
 @router.post("/{app_id}/validate-step2")
@@ -755,6 +935,39 @@ def execute_direct_validation_link(
     raise HTTPException(status_code=400, detail="Étape de validation inconnue.")
 
 
+def _dancer_payment_cleared(db: Session, user: User, profile: MemberProfile):
+    """Dancers/Artists cannot download their license until validated AND payment is confirmed."""
+    approved_app = (
+        db.query(LicenseApplication)
+        .filter(LicenseApplication.profile_id == profile.id, LicenseApplication.status == "approved")
+        .order_by(LicenseApplication.president_validated_at.desc())
+        .first()
+    )
+    if user.role != "danseur" and profile.profile_category != "danseur":
+        return True, approved_app
+
+    has_paid_app = bool(
+        approved_app
+        and approved_app.license_number
+        and approved_app.payment_confirmed_at is not None
+    )
+    if has_paid_app and profile.license_status == "approved":
+        return True, approved_app
+
+    has_confirmed_payment = (
+        db.query(Payment)
+        .filter(
+            Payment.profile_id == profile.id,
+            Payment.payment_type == "licence",
+            Payment.status == "confirmed",
+        )
+        .first()
+        is not None
+    )
+    can_dl = bool(profile.license_status == "approved" and profile.license_number and has_confirmed_payment)
+    return can_dl, approved_app
+
+
 @router.get("/my-card")
 def get_my_mobile_card(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     profile = (
@@ -766,17 +979,21 @@ def get_my_mobile_card(user: User = Depends(get_current_user), db: Session = Dep
     if not profile:
         raise HTTPException(status_code=404, detail="Profil introuvable.")
 
+    can_download, _ = _dancer_payment_cleared(db, user, profile)
+
     card_code = profile.license_number or profile.official_matricule or f"FCD-MEM-{profile.id:04d}"
     encoded = urllib.parse.quote(card_code, safe="")
     verify_url = f"{settings.APP_BASE_URL}/#/verify/{encoded}"
 
-    qr = qrcode.QRCode(version=2, box_size=8, border=2)
-    qr.add_data(verify_url)
-    qr.make(fit=True)
-    img = qr.make_image(fill_color="#0A2463", back_color="white")
-    buf = io.BytesIO()
-    img.save(buf, format="PNG")
-    qr_data_uri = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+    qr_data_uri = None
+    if can_download:
+        qr = qrcode.QRCode(version=2, box_size=8, border=2)
+        qr.add_data(verify_url)
+        qr.make(fit=True)
+        img = qr.make_image(fill_color="#0A2463", back_color="white")
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        qr_data_uri = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
 
     is_direction = profile.profile_category == "direction"
     no_expiry = user.role in ("president", "vice_president", "secretaire_general")
@@ -789,8 +1006,10 @@ def get_my_mobile_card(user: User = Depends(get_current_user), db: Session = Dep
         "card_type": "official_member" if profile.profile_category != "danseur" else "athlete_license",
         "is_direction_national": is_direction,
         "no_expiry": no_expiry,
-        "card_code": card_code,
-        "license_number": profile.license_number,
+        "can_download_license": can_download,
+        "payment_required": not can_download,
+        "card_code": card_code if can_download else "PAIEMENT REQUIS",
+        "license_number": profile.license_number if can_download else None,
         "official_matricule": profile.official_matricule,
         "license_status": profile.license_status,
         "validator_approved": bool(user.validator_approved or user.role in ("president", "vice_president")),
@@ -811,9 +1030,9 @@ def get_my_mobile_card(user: User = Depends(get_current_user), db: Session = Dep
         "request_international_license": bool(profile.request_international_license),
         "valid_until": None if no_expiry else (profile.license_valid_until.isoformat() if profile.license_valid_until else default_1y),
         "photo_url": f"/api/uploads/{profile.photo_path}" if profile.photo_path else None,
-        "verify_url": verify_url,
+        "verify_url": verify_url if can_download else None,
         "qr_data_uri": qr_data_uri,
-        "pdf_url": "/api/licenses/my-card/pdf",
+        "pdf_url": "/api/licenses/my-card/pdf" if can_download else None,
     }
 
 
@@ -828,12 +1047,13 @@ def download_my_mobile_card_pdf(user: User = Depends(get_current_user), db: Sess
     if not profile:
         raise HTTPException(status_code=404, detail="Profil introuvable.")
 
-    approved_app = (
-        db.query(LicenseApplication)
-        .filter(LicenseApplication.profile_id == profile.id, LicenseApplication.status == "approved")
-        .order_by(LicenseApplication.president_validated_at.desc())
-        .first()
-    )
+    can_download, approved_app = _dancer_payment_cleared(db, user, profile)
+    if not can_download:
+        raise HTTPException(
+            status_code=403,
+            detail="Téléchargement bloqué : vous ne pouvez télécharger votre licence qu'après validation et confirmation de votre paiement.",
+        )
+
     if approved_app and approved_app.license_number:
         encoded = urllib.parse.quote(approved_app.license_number, safe="")
         verify_url = approved_app.qr_verify_url or f"{settings.APP_BASE_URL}/#/verify/{encoded}"
@@ -869,10 +1089,12 @@ def download_license_pdf(
         .first()
     )
     if not app or app.status != "approved" or not app.license_number:
-        raise HTTPException(status_code=404, detail="Licence officielle non encore émise.")
+        raise HTTPException(status_code=403, detail="Téléchargement bloqué : licence non encore validée et payée.")
 
     if user.role == "danseur" and app.profile.user_id != user.id:
         raise HTTPException(status_code=403, detail="Vous ne pouvez télécharger que votre propre licence.")
+    if user.role == "danseur" and not app.payment_confirmed_at:
+        raise HTTPException(status_code=403, detail="Téléchargement bloqué : votre paiement de licence doit d'abord être confirmé.")
 
     filepath = GENERATED_PDFS_DIR / Path(app.pdf_path).name if app.pdf_path else None
     if not filepath or not filepath.exists():
@@ -904,7 +1126,8 @@ def verify_license_public(license_number: str, db: Session = Depends(get_db)):
 
     today = date.today()
     is_valid = (
-        (profile.license_status == "approved" or bool(profile.official_matricule))
+        profile.license_status != "revoked"
+        and (profile.license_status == "approved" or bool(profile.official_matricule))
         and (profile.license_valid_until is None or profile.license_valid_until >= today)
     )
     is_direction = profile.profile_category == "direction"
@@ -921,7 +1144,7 @@ def verify_license_public(license_number: str, db: Session = Depends(get_db)):
         "license_number": profile.license_number or profile.official_matricule,
         "official_matricule": profile.official_matricule,
         "validator_approved": bool(profile.user and (profile.user.validator_approved or profile.user.role in ("president", "vice_president"))),
-        "status": "ACTIVE" if is_valid else "EXPIRÉE / INACTIVE",
+        "status": "ACTIVE" if is_valid else ("INVALIDÉE / RÉVOQUÉE" if profile.license_status == "revoked" else "EXPIRÉE / INACTIVE"),
         "full_name": f"{profile.first_name} {profile.last_name}".strip(),
         "athlete_nickname": profile.athlete_nickname,
         "request_national_license": bool(profile.request_national_license),

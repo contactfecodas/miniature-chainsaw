@@ -13,6 +13,7 @@ from backend.database import get_db
 from backend.models import AuditLog, Club, Discipline, MemberProfile, User
 from backend.schemas import (
     ClubCreateRequest,
+    MemberRightsUpdateRequest,
     ProfileUpdateRequest,
     UserRoleUpdateRequest,
     ValidatorApprovalRequest,
@@ -50,8 +51,8 @@ DEFAULT_LEAGUES = [
 
 CATEGORY_TAXONOMY = {
     "danseur": {
-        "label": "Danseurs / Athlètes",
-        "sub_categories": ["Athlète", "Solo", "Couple / Duo", "Équipe / Crew"],
+        "label": "Danseurs / Athlètes / Artistes",
+        "sub_categories": ["Athlète", "Artiste", "Artiste Danseur", "Solo", "Couple / Duo", "Équipe / Crew"],
     },
     "staff_technique": {
         "label": "Staff Technique, Officiels & Ligues",
@@ -130,7 +131,10 @@ def serialize_profile(p: MemberProfile, include_full_id: bool = False) -> dict:
         "requested_role": p.user.requested_role if p.user else None,
         "account_status": p.user.account_status if p.user else "active",
         "access_mode": p.user.access_mode if p.user else "read_write",
+        "members_file_write": bool(p.user and p.user.access_mode != "read_only" and p.user.role in ("president", "vice_president", "secretaire_general")),
         "validator_approved": bool(p.user.validator_approved or p.user.role in ("president", "vice_president")) if p.user else False,
+        "can_validate_licenses": bool(p.user.can_validate_licenses or p.user.role in ("president", "vice_president")) if p.user else False,
+        "can_validate_member_cards": bool(p.user.can_validate_member_cards or p.user.role in ("president", "vice_president")) if p.user else False,
         "validator_approved_at": p.user.validator_approved_at.isoformat() if (p.user and p.user.validator_approved_at) else None,
         "is_active": p.user.is_active if p.user else True,
         "profile_category": p.profile_category,
@@ -372,8 +376,17 @@ def _apply_member_visibility_scope(query, user: User):
     - president / vice_president (Directeur):
         ALL dossiers of everyone
     """
-    if user.role == "danseur":
+    if user.role == "danseur" and not (user.can_validate_licenses or user.can_validate_member_cards):
         return query.filter(MemberProfile.user_id == user.id)
+
+    if user.role == "danseur" and (user.can_validate_licenses or user.can_validate_member_cards):
+        my_league = user.profile.league_name if user.profile else None
+        if my_league:
+            return query.filter(
+                ((MemberProfile.league_name == my_league) & (MemberProfile.profile_category != "direction"))
+                | (MemberProfile.user_id == user.id)
+            )
+        return query.filter((MemberProfile.profile_category != "direction") | (MemberProfile.user_id == user.id))
 
     if user.role in ("president_ligue", "secretaire_ligue", "dt_ligue"):
         my_league = user.profile.league_name if user.profile else None
@@ -414,6 +427,11 @@ def _can_view_profile(user: User, target: MemberProfile) -> bool:
     if user.role in ("president", "vice_president"):
         return True
     if user.role == "danseur":
+        if user.can_validate_licenses or user.can_validate_member_cards:
+            if target.profile_category == "direction":
+                return False
+            my_league = user.profile.league_name if user.profile else None
+            return (not my_league) or (target.league_name == my_league)
         return False
     target_role = target.user.role if target.user else "danseur"
     if user.role in ("secretaire_general", "secretaire_general_adjoint", "tresorier", "observateur", "interprete"):
@@ -471,6 +489,190 @@ def list_members(
     return [serialize_profile(p, include_full_id=can_see_full_id) for p in profiles]
 
 
+@router.get("/rights")
+def list_member_rights_file(
+    q: Optional[str] = None,
+    role: Optional[str] = None,
+    admin: User = Depends(require_roles("president", "vice_president")),
+    db: Session = Depends(get_db),
+):
+    """Dedicated Rights & Habilitations File for President and Vice-President only."""
+    profiles = (
+        db.query(MemberProfile)
+        .options(joinedload(MemberProfile.user), joinedload(MemberProfile.club), joinedload(MemberProfile.disciplines))
+        .order_by(MemberProfile.last_name.asc(), MemberProfile.first_name.asc())
+        .all()
+    )
+    items = []
+    for p in profiles:
+        u = p.user
+        if not u:
+            continue
+        if role and u.role != role:
+            continue
+        full_name = f"{p.first_name} {p.last_name}".strip()
+        if q and q.strip().lower() not in f"{full_name} {u.email or ''} {u.phone or ''} {p.league_name or ''} {p.federation_function or ''} {u.role}".lower():
+            continue
+        is_top = u.role in ("president", "vice_president")
+        items.append({
+            "user_id": u.id,
+            "profile_id": p.id,
+            "full_name": full_name,
+            "email": u.email,
+            "phone": u.phone,
+            "profile_category": p.profile_category,
+            "function": (p.federation_function or p.sub_category or u.role.replace("_", " ").title()).replace("(Compte Privilégié)", "").strip(),
+            "league_name": p.league_name,
+            "club_name": p.club.name if p.club else None,
+            "role": u.role,
+            "requested_role": u.requested_role,
+            "account_status": u.account_status,
+            "access_mode": u.access_mode,
+            "members_file_write": (u.access_mode != "read_only") and (u.role in ("president", "vice_president", "secretaire_general")),
+            "can_validate_licenses": True if is_top else bool(u.can_validate_licenses),
+            "can_validate_member_cards": True if is_top else bool(u.can_validate_member_cards),
+            "validator_approved": True if is_top else bool(u.validator_approved),
+            "is_active": u.is_active,
+            "official_matricule": p.official_matricule,
+            "license_number": p.license_number,
+            "license_status": p.license_status,
+        })
+    return items
+
+
+@router.get("/rights/export/excel")
+def export_rights_file_excel(
+    admin: User = Depends(require_roles("president", "vice_president")),
+    db: Session = Depends(get_db),
+):
+    """Exports the official Rights & Validation Matrix Excel file for President / Vice-President."""
+    items = list_member_rights_file(admin=admin, db=db)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Fichier_Droits_FECODAS"
+    headers = [
+        "ID", "Nom & Prénom", "Email / Tél", "Catégorie", "Fonction", "Ligue",
+        "Rôle", "Écriture Fichier Membres (Prés/VP/SG)",
+        "Validation / Invalidation Licences", "Validation / Invalidation Cartes Membre",
+        "Statut Compte", "Matricule / Licence",
+    ]
+    ws.append(headers)
+    header_fill = PatternFill(start_color="0A2463", end_color="0A2463", fill_type="solid")
+    header_font = Font(color="FFFFFF", bold=True)
+    for cell in ws[1]:
+        cell.fill = header_fill
+        cell.font = header_font
+    for it in items:
+        ws.append([
+            it["user_id"],
+            it["full_name"],
+            it["email"] or it["phone"] or "—",
+            it["profile_category"],
+            it["function"],
+            it["league_name"] or "National",
+            it["role"],
+            "ÉCRITURE AUTORISÉE" if it["members_file_write"] else "LECTURE SEULE",
+            "OUI (Validateur Licences)" if it["can_validate_licenses"] else "NON",
+            "OUI (Validateur Cartes)" if it["can_validate_member_cards"] else "NON",
+            it["account_status"],
+            it["official_matricule"] or it["license_number"] or "—",
+        ])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="FECODAS_Fichier_Droits_Validations.xlsx"'},
+    )
+
+
+@router.put("/users/{user_id}/rights")
+def update_member_rights(
+    user_id: int,
+    payload: MemberRightsUpdateRequest,
+    request: Request,
+    admin: User = Depends(require_roles("president", "vice_president", write_required=True)),
+    db: Session = Depends(get_db),
+):
+    """President or Vice-President grants or revokes license validation and/or member card validation rights."""
+    target = db.query(User).options(joinedload(User.profile)).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="Membre introuvable.")
+
+    if target.role in ("president", "vice_president") and target.id != admin.id:
+        raise HTTPException(status_code=403, detail="Impossible de retirer les privilèges de la Présidence ou Vice-Présidence.")
+
+    if payload.role is not None:
+        if payload.role not in VALID_ROLES:
+            raise HTTPException(status_code=400, detail="Rôle invalide.")
+        target.role = payload.role
+        target.requested_role = None
+        target.account_status = "active"
+    if payload.access_mode is not None:
+        if payload.access_mode not in ("read_write", "read_only"):
+            raise HTTPException(status_code=400, detail="Mode d'accès invalide.")
+        target.access_mode = payload.access_mode
+    if payload.is_active is not None:
+        target.is_active = payload.is_active
+    if payload.can_validate_licenses is not None:
+        target.can_validate_licenses = bool(payload.can_validate_licenses)
+    if payload.can_validate_member_cards is not None:
+        target.can_validate_member_cards = bool(payload.can_validate_member_cards)
+    if payload.league_name is not None and target.profile:
+        target.profile.league_name = payload.league_name.strip() or None
+
+    if target.role in ("president", "vice_president"):
+        target.can_validate_licenses = True
+        target.can_validate_member_cards = True
+        target.validator_approved = True
+    else:
+        has_any_val = bool(target.can_validate_licenses or target.can_validate_member_cards or target.role == "secretaire_general")
+        target.validator_approved = has_any_val
+        target.validator_approved_by = admin.id if has_any_val else None
+        target.validator_approved_at = datetime.now(timezone.utc) if has_any_val else None
+
+    if target.profile and target.role != "danseur":
+        ensure_official_matricule(db, target.profile)
+
+    if target.profile:
+        notify_member(
+            db, target.profile,
+            "[FECODAS] Mise à jour de vos droits de validation",
+            (
+                f"Bonjour {target.profile.first_name}, vos droits FECODAS ont été mis à jour par le {admin.role.replace('_', ' ')} :\n"
+                f"- Validation / Invalidation Licences : {'OUI' if target.can_validate_licenses else 'NON'}\n"
+                f"- Validation / Invalidation Cartes de Membre : {'OUI' if target.can_validate_member_cards else 'NON'}\n"
+                f"- Accès Fichier Membres : {'Écriture autorisée' if target.role in ('president', 'vice_president', 'secretaire_general') else 'Lecture seule'}"
+            ),
+            related_entity=f"rights:{target.id}",
+        )
+
+    db.add(AuditLog(
+        actor_user_id=admin.id,
+        actor_name=f"{admin.profile.first_name} {admin.profile.last_name}" if admin.profile else admin.role,
+        actor_role=admin.role,
+        action="MEMBER_RIGHTS_UPDATED",
+        target_type="user",
+        target_id=str(target.id),
+        details=(
+            f"Droits mis à jour pour user#{target.id} ({target.role}) : "
+            f"valider_licences={target.can_validate_licenses}, valider_cartes={target.can_validate_member_cards}, "
+            f"access_mode={target.access_mode}. {payload.comment or ''}"
+        ).strip(),
+        ip_address=request.client.host if request.client else None,
+    ))
+    db.commit()
+    return {
+        "user_id": target.id,
+        "role": target.role,
+        "access_mode": target.access_mode,
+        "members_file_write": (target.access_mode != "read_only") and (target.role in ("president", "vice_president", "secretaire_general")),
+        "can_validate_licenses": target.can_validate_licenses,
+        "can_validate_member_cards": target.can_validate_member_cards,
+        "validator_approved": target.validator_approved,
+    }
+
+
 @router.get("/{profile_id}")
 def get_member_dossier(
     profile_id: int,
@@ -492,6 +694,55 @@ def get_member_dossier(
         user.role in ("president", "vice_president", "secretaire_general", "secretaire_general_adjoint", "directeur_technique", "directeur_technique_adjoint")
     )
     return serialize_profile(profile, include_full_id=can_see_full_id)
+
+
+@router.put("/{profile_id}")
+def update_member_in_file(
+    profile_id: int,
+    payload: ProfileUpdateRequest,
+    request: Request,
+    editor: User = Depends(require_roles("president", "vice_president", "secretaire_general", write_required=True)),
+    db: Session = Depends(get_db),
+):
+    """STRICTLY ONLY President, Vice-President, and Secretary General (SG) can edit records in the Members File."""
+    profile = (
+        db.query(MemberProfile)
+        .options(joinedload(MemberProfile.user), joinedload(MemberProfile.disciplines), joinedload(MemberProfile.club))
+        .filter(MemberProfile.id == profile_id)
+        .first()
+    )
+    if not profile:
+        raise HTTPException(status_code=404, detail="Dossier membre introuvable.")
+    if editor.role == "secretaire_general" and profile.user and profile.user.role in ("president", "vice_president"):
+        raise HTTPException(status_code=403, detail="Le Secrétaire Général ne peut pas modifier les dossiers de la Présidence ou Vice-Présidence.")
+
+    data = payload.model_dump(exclude_unset=True)
+    for field in (
+        "profile_category", "sub_category", "last_name", "first_name", "athlete_nickname",
+        "gender", "birth_date", "birth_city", "nationality", "residence_city", "physical_address",
+        "phone_primary", "whatsapp_number", "club_id", "level", "league_name",
+        "federation_function", "attachment_region", "qualifications", "wdsf_license_id",
+    ):
+        if field in data:
+            setattr(profile, field, data[field])
+
+    if "discipline_ids" in data and data["discipline_ids"] is not None:
+        discs = db.query(Discipline).filter(Discipline.id.in_(data["discipline_ids"])).all()
+        profile.disciplines = discs
+
+    db.add(AuditLog(
+        actor_user_id=editor.id,
+        actor_name=f"{editor.profile.first_name} {editor.profile.last_name}" if editor.profile else editor.role,
+        actor_role=editor.role,
+        action="MEMBERS_FILE_EDITED",
+        target_type="member_profile",
+        target_id=str(profile.id),
+        details=f"Dossier membre #{profile.id} ({profile.first_name} {profile.last_name}) modifié dans le Fichier Membres.",
+        ip_address=request.client.host if request.client else None,
+    ))
+    db.commit()
+    db.refresh(profile)
+    return serialize_profile(profile, include_full_id=True)
 
 
 @router.get("/{profile_id}/id-document")
@@ -563,12 +814,21 @@ def update_user_role(
 
     if payload.role in ("president", "vice_president"):
         target.validator_approved = True
+        target.can_validate_licenses = True
+        target.can_validate_member_cards = True
         target.validator_approved_by = admin.id
         target.validator_approved_at = datetime.now(timezone.utc)
-    elif payload.validator_approved is not None:
-        target.validator_approved = payload.validator_approved
-        target.validator_approved_by = admin.id if payload.validator_approved else None
-        target.validator_approved_at = datetime.now(timezone.utc) if payload.validator_approved else None
+    else:
+        if payload.can_validate_licenses is not None:
+            target.can_validate_licenses = payload.can_validate_licenses
+        if payload.can_validate_member_cards is not None:
+            target.can_validate_member_cards = payload.can_validate_member_cards
+        if payload.validator_approved is not None:
+            target.validator_approved = payload.validator_approved
+            target.validator_approved_by = admin.id if payload.validator_approved else None
+            target.validator_approved_at = datetime.now(timezone.utc) if payload.validator_approved else None
+        elif payload.can_validate_licenses is not None or payload.can_validate_member_cards is not None:
+            target.validator_approved = bool(target.can_validate_licenses or target.can_validate_member_cards)
 
     # Automatically assign incremental official matricule (FCD-MAT-XXXX) if promoted to an official role
     matricule = None
@@ -623,11 +883,24 @@ def approve_validator(
         target.requested_role = None
         target.account_status = "active"
         target.access_mode = payload.access_mode or target.access_mode or "read_write"
+        # Default granular validation rights based on approved official role (can be toggled anytime by President/VP)
+        default_val_lic = final_role in (
+            "president", "vice_president", "secretaire_general",
+            "directeur_technique", "directeur_technique_adjoint",
+            "president_ligue", "dt_ligue", "coach_national",
+        )
+        default_val_cards = final_role in (
+            "president", "vice_president", "secretaire_general", "president_ligue",
+        )
+        target.can_validate_licenses = payload.can_validate_licenses if payload.can_validate_licenses is not None else default_val_lic
+        target.can_validate_member_cards = payload.can_validate_member_cards if payload.can_validate_member_cards is not None else default_val_cards
         target.validator_approved = True
         target.validator_approved_by = admin.id
         target.validator_approved_at = datetime.now(timezone.utc)
     else:
         target.validator_approved = False
+        target.can_validate_licenses = False
+        target.can_validate_member_cards = False
         target.validator_approved_by = None
         target.validator_approved_at = None
         if target.account_status == "pending_approval":

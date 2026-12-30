@@ -1044,7 +1044,15 @@ window.ViewsModules = {
             </div>
           </div>
 
-          <div class="alert" style="font-size:0.84rem;">${scopeBanner}</div>
+          <div class="alert" style="font-size:0.84rem;">
+            ${scopeBanner}<br/>
+            ${permissions.can_edit_members_file
+              ? `<span class="badge badge-green" style="margin-top:6px;">✏️ Écriture autorisée dans le Fichier (Président / Vice-Président / SG)</span>`
+              : `<span class="badge badge-gold" style="margin-top:6px;">🔒 Lecture seule dans le Fichier Membres${(permissions.can_validate_licenses || permissions.can_validate_member_cards) ? ' — Validateur habilité (Licences / Cartes)' : ''}</span>`}
+            ${permissions.can_manage_rights
+              ? ` <button class="btn btn-gold btn-sm" style="margin-left:8px;margin-top:4px;" onclick="navigate('rights')">🔑 Ouvrir le Fichier d'Attribution des Droits</button>`
+              : ''}
+          </div>
 
           <div style="margin-bottom:14px;">
             <div class="form-label">Accès rapide par Catégorie :</div>
@@ -1156,13 +1164,22 @@ window.ViewsModules = {
                       </td>
                       <td>
                         <span class="badge badge-gray">${esc(t('role_' + m.role))}</span><br/>
-                        <span class="badge ${m.access_mode === 'read_only' ? 'badge-gold' : 'badge-green'}" style="margin-top:3px;">
-                          ${m.access_mode === 'read_only' ? '🔒 Lecture seule' : '✏️ Lecture & Écriture'}
+                        <span class="badge ${m.members_file_write ? 'badge-green' : 'badge-gold'}" style="margin-top:3px;">
+                          ${m.members_file_write ? '✏️ Écriture Fichier' : '🔒 Lecture seule'}
                         </span>
-                        ${m.role !== 'danseur' ? `<br/><span class="badge ${m.validator_approved ? 'badge-green' : 'badge-red'}" style="margin-top:3px;">${m.validator_approved ? '✓ Validateur Habilité' : '⏳ Non habilité (Prés/VP)'}</span>` : ''}
+                        ${m.can_validate_licenses ? `<br/><span class="badge badge-blue" style="margin-top:3px;">✓ Valide Licences</span>` : ''}
+                        ${m.can_validate_member_cards ? `<br/><span class="badge badge-green" style="margin-top:3px;">✓ Valide Cartes Membre</span>` : ''}
                       </td>
                       <td style="white-space:nowrap;">
                         <button class="btn btn-primary btn-sm" onclick="ViewsModules.openMemberDossierModal(${m.id})">👁️ Dossier</button>
+                        ${permissions.can_edit_members_file && !(user.role === 'secretaire_general' && ['president', 'vice_president'].includes(m.role)) ? `
+                          <button class="btn btn-outline btn-sm" onclick="ViewsModules.openEditMemberModal(${m.id})">✏️ Modifier</button>
+                        ` : ''}
+                        ${permissions.can_validate_member_cards && !['president', 'vice_president'].includes(m.role) ? `
+                          <button class="btn ${m.license_status === 'approved' ? 'btn-danger' : 'btn-success'} btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, '${m.license_status === 'approved' ? 'invalidate' : 'validate'}')">
+                            ${m.license_status === 'approved' ? '✗ Invalider Carte' : '✓ Valider Carte'}
+                          </button>
+                        ` : ''}
                         ${permissions.can_admin ? `
                           <button class="btn btn-outline btn-sm" onclick='ViewsModules.openRoleModal(${JSON.stringify({
                             user_id: m.user_id,
@@ -1170,13 +1187,11 @@ window.ViewsModules = {
                             role: m.role,
                             access_mode: m.access_mode,
                             validator_approved: m.validator_approved,
+                            can_validate_licenses: m.can_validate_licenses,
+                            can_validate_member_cards: m.can_validate_member_cards,
                             is_active: m.is_active,
                             managed_club_id: m.managed_club_id
                           })}, ${JSON.stringify(catalog.clubs)})'>Droits</button>
-                          ${m.role !== 'danseur' && !['president', 'vice_president'].includes(m.role)
-                            ? `<button class="btn ${m.validator_approved ? 'btn-danger' : 'btn-success'} btn-sm" onclick="ViewsModules.toggleValidatorApproval(${m.user_id}, ${!m.validator_approved})">
-                                ${m.validator_approved ? 'Révoquer' : '✓ Habiliter'}
-                              </button>` : ''}
                         ` : ''}
                       </td>
                     </tr>
@@ -1309,7 +1324,10 @@ window.ViewsModules = {
           </select>
         </div>
         <div class="form-group">
-          <label><input type="checkbox" name="validator_approved" ${target.validator_approved ? 'checked' : ''} /> <b>Validateur habilité par le Président / Vice-Président</b> (requis pour valider athlètes &amp; licences)</label>
+          <label><input type="checkbox" name="can_validate_licenses" ${target.can_validate_licenses ? 'checked' : ''} /> <b>Droit de valider / invalider les Licences</b></label>
+        </div>
+        <div class="form-group">
+          <label><input type="checkbox" name="can_validate_member_cards" ${target.can_validate_member_cards ? 'checked' : ''} /> <b>Droit de valider / invalider les Cartes de Membre</b></label>
         </div>
         <div class="form-group">
           <label><input type="checkbox" name="is_active" ${target.is_active ? 'checked' : ''} /> Compte actif</label>
@@ -1326,7 +1344,9 @@ window.ViewsModules = {
           body: JSON.stringify({
             role: fd.get('role'),
             access_mode: fd.get('access_mode'),
-            validator_approved: fd.get('validator_approved') === 'on',
+            can_validate_licenses: fd.get('can_validate_licenses') === 'on',
+            can_validate_member_cards: fd.get('can_validate_member_cards') === 'on',
+            validator_approved: (fd.get('can_validate_licenses') === 'on') || (fd.get('can_validate_member_cards') === 'on'),
             is_active: fd.get('is_active') === 'on',
             managed_club_id: fd.get('managed_club_id') ? parseInt(fd.get('managed_club_id'), 10) : null
           })
@@ -1338,6 +1358,231 @@ window.ViewsModules = {
         showToast(err.message, 'error');
       }
     };
+  },
+
+  async memberCardDecision(profileId, decision) {
+    const label = decision === 'validate' ? 'Commentaire de validation de la carte de membre (optionnel) :' : 'Motif d\'invalidation / révocation de la carte de membre :';
+    const comment = prompt(label);
+    if (comment === null) return;
+    try {
+      await API.request(`/api/licenses/member/${profileId}/card-decision`, {
+        method: 'POST',
+        body: JSON.stringify({ decision, comment: comment || null })
+      });
+      showToast(decision === 'validate' ? 'Carte de membre validée !' : 'Carte de membre invalidée !', 'success');
+      const cur = window.AppState.currentRoute;
+      if (cur === 'rights') this.renderRightsManager(document.getElementById('page-content'));
+      else this.renderMembers(document.getElementById('page-content'));
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  },
+
+  async openEditMemberModal(profileId) {
+    openModal(`<div class="card-title">Chargement du dossier pour modification...</div>`);
+    try {
+      const [m, catalog] = await Promise.all([
+        API.request(`/api/members/${profileId}`),
+        API.request('/api/members/catalog')
+      ]);
+      openModal(`
+        <div class="card-header">
+          <div>
+            <div class="card-title">✏️ Modifier le dossier — ${esc(m.full_name)}</div>
+            <div class="card-subtitle">Réservé exclusivement au Président, Vice-Président et Secrétaire Général</div>
+          </div>
+          <button class="btn btn-outline btn-sm" onclick="closeModal()">✕</button>
+        </div>
+        <form id="edit-member-file-form">
+          <div class="grid-2">
+            <div class="form-group">
+              <label class="form-label">Prénom(s) *</label>
+              <input class="form-control" name="first_name" value="${esc(m.first_name)}" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Nom *</label>
+              <input class="form-control" name="last_name" value="${esc(m.last_name)}" required />
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="form-group">
+              <label class="form-label">Fonction</label>
+              <input class="form-control" name="federation_function" value="${esc((m.federation_function || '').replace(/\(Compte Privilégié\)/gi, '').trim())}" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Ligue d'appartenance</label>
+              <input class="form-control" name="league_name" list="edit-lg-list" value="${esc(m.league_name || '')}" />
+              <datalist id="edit-lg-list">
+                ${(catalog.leagues || []).map((l) => `<option value="${esc(l)}"></option>`).join('')}
+              </datalist>
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="form-group">
+              <label class="form-label">Ville</label>
+              <input class="form-control" name="residence_city" value="${esc(m.residence_city || '')}" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Niveau</label>
+              <input class="form-control" name="level" value="${esc(m.level || '')}" />
+            </div>
+          </div>
+          <button class="btn btn-primary btn-block" type="submit">Enregistrer les modifications</button>
+        </form>
+      `);
+      document.getElementById('edit-member-file-form').onsubmit = async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        try {
+          await API.request(`/api/members/${profileId}`, {
+            method: 'PUT',
+            body: JSON.stringify({
+              first_name: fd.get('first_name'),
+              last_name: fd.get('last_name'),
+              federation_function: fd.get('federation_function') || null,
+              league_name: fd.get('league_name') || null,
+              residence_city: fd.get('residence_city') || null,
+              level: fd.get('level') || null
+            })
+          });
+          closeModal();
+          showToast('Dossier membre mis à jour dans le Fichier !', 'success');
+          this.renderMembers(document.getElementById('page-content'));
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      };
+    } catch (err) {
+      closeModal();
+      showToast(err.message, 'error');
+    }
+  },
+
+  // ---------------------------------------------------------------------------
+  // 3B. FICHIER D'ATTRIBUTION DES DROITS & VALIDATIONS (Président & Vice-Président UNIQUEMENT)
+  // ---------------------------------------------------------------------------
+  async renderRightsManager(container) {
+    container.innerHTML = `<div class="card">Chargement du Fichier des Droits &amp; Validations...</div>`;
+    try {
+      const items = await API.request('/api/members/rights');
+
+      container.innerHTML = `
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">🔑 Fichier d'Attribution des Droits &amp; Validations (Président / Vice-Président)</div>
+              <div class="card-subtitle">Octroyez ou retirez en 1 clic le droit de valider/invalider les licences et les cartes de membre</div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <a class="btn btn-success btn-sm" href="${API.downloadUrl('/api/members/rights/export/excel')}" target="_blank">📊 Exporter le Fichier Droits (.xlsx)</a>
+              <button class="btn btn-outline btn-sm" onclick="ViewsModules.renderRightsManager(document.getElementById('page-content'))">Actualiser</button>
+            </div>
+          </div>
+
+          <div class="alert" style="font-size:0.83rem;line-height:1.55;">
+            <b>Règles de gouvernance FECODAS :</b><br/>
+            • <b>Écriture / Modification du Fichier Membres :</b> strictement réservée au <b>Président</b>, au <b>Vice-Président</b> et au <b>Secrétaire Général (SG)</b>. Tous les autres membres sont en <b>Lecture seule</b>.<br/>
+            • <b>1ère Validation Licences :</b> en <b>Province → Président de la Ligue</b> | à <b>Kinshasa → Directeur Technique</b>.<br/>
+            • Utilisez les boutons ci-dessous pour <b>octroyer ou retirer</b> à un DT ou à tout membre le droit de <b>valider / invalider les licences</b> ou les <b>cartes de membre</b>.
+          </div>
+
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+            <input class="form-control" id="rights-search" placeholder="Filtrer par nom, rôle, ligue, fonction..." style="max-width:340px;" />
+          </div>
+
+          <div id="rights-table-wrap"></div>
+        </div>
+      `;
+
+      const drawRightsTable = () => {
+        const q = (document.getElementById('rights-search')?.value || '').trim().toLowerCase();
+        const filtered = items.filter((it) => !q || `${it.full_name} ${it.role} ${it.function} ${it.league_name || ''} ${it.email || ''}`.toLowerCase().includes(q));
+        document.getElementById('rights-table-wrap').innerHTML = `
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Membre &amp; Ligue</th>
+                  <th>Rôle &amp; Fonction</th>
+                  <th>Fichier Membres</th>
+                  <th>Droit Validation / Invalidation Licences</th>
+                  <th>Droit Validation / Invalidation Cartes Membre</th>
+                  <th>Statut Carte</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${filtered.map((it) => {
+                  const isTop = ['president', 'vice_president'].includes(it.role);
+                  return `
+                    <tr>
+                      <td>
+                        <b>${esc(it.full_name)}</b><br/>
+                        <span style="font-size:0.75rem;color:var(--muted);">${esc(it.league_name || 'National')} • ${esc(it.email || it.phone || '—')}</span>
+                      </td>
+                      <td>
+                        <span class="badge badge-navy">${esc(t('role_' + it.role))}</span><br/>
+                        <span style="font-size:0.76rem;color:var(--muted);">${esc(it.function)}</span>
+                      </td>
+                      <td>
+                        <span class="badge ${it.members_file_write ? 'badge-green' : 'badge-gold'}">
+                          ${it.members_file_write ? '✏️ Écriture (Prés/VP/SG)' : '🔒 Lecture seule'}
+                        </span>
+                      </td>
+                      <td>
+                        ${isTop ? `<span class="badge badge-green">★ Permanent</span>` : `
+                          <button class="btn btn-sm ${it.can_validate_licenses ? 'btn-success' : 'btn-outline'}"
+                            onclick="ViewsModules.toggleMemberRight(${it.user_id}, 'can_validate_licenses', ${!it.can_validate_licenses})">
+                            ${it.can_validate_licenses ? '✓ Octroyé (Retirer)' : '✗ Non (Octroyer)'}
+                          </button>
+                        `}
+                      </td>
+                      <td>
+                        ${isTop ? `<span class="badge badge-green">★ Permanent</span>` : `
+                          <button class="btn btn-sm ${it.can_validate_member_cards ? 'btn-success' : 'btn-outline'}"
+                            onclick="ViewsModules.toggleMemberRight(${it.user_id}, 'can_validate_member_cards', ${!it.can_validate_member_cards})">
+                            ${it.can_validate_member_cards ? '✓ Octroyé (Retirer)' : '✗ Non (Octroyer)'}
+                          </button>
+                        `}
+                      </td>
+                      <td style="white-space:nowrap;">
+                        ${statusBadge(it.license_status)}
+                        ${!isTop ? `
+                          <button class="btn btn-sm ${it.license_status === 'approved' ? 'btn-danger' : 'btn-royal'}" style="margin-left:4px;"
+                            onclick="ViewsModules.memberCardDecision(${it.profile_id}, '${it.license_status === 'approved' ? 'invalidate' : 'validate'}')">
+                            ${it.license_status === 'approved' ? 'Invalider' : 'Valider'}
+                          </button>
+                        ` : ''}
+                      </td>
+                    </tr>
+                  `;
+                }).join('') || '<tr><td colspan="6" class="card-subtitle">Aucun membre trouvé.</td></tr>'}
+              </tbody>
+            </table>
+          </div>
+        `;
+      };
+
+      document.getElementById('rights-search').oninput = drawRightsTable;
+      drawRightsTable();
+    } catch (err) {
+      container.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`;
+    }
+  },
+
+  async toggleMemberRight(userId, field, newValue) {
+    try {
+      const body = {};
+      body[field] = newValue;
+      await API.request(`/api/members/users/${userId}/rights`, {
+        method: 'PUT',
+        body: JSON.stringify(body)
+      });
+      const label = field === 'can_validate_licenses' ? 'Droit de validation des licences' : 'Droit de validation des cartes de membre';
+      showToast(`${label} ${newValue ? 'octroyé ✓' : 'retiré ✗'} !`, 'success');
+      this.renderRightsManager(document.getElementById('page-content'));
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
   },
 
   async approveOfficialAccount(userId, role, approved) {

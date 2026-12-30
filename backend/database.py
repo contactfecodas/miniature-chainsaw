@@ -44,6 +44,8 @@ def run_lightweight_migrations():
         ("users", "requested_role", "VARCHAR(40)"),
         ("users", "account_status", "VARCHAR(20) NOT NULL DEFAULT 'active'"),
         ("users", "validator_approved", "BOOLEAN NOT NULL DEFAULT 0"),
+        ("users", "can_validate_licenses", "BOOLEAN NOT NULL DEFAULT 0"),
+        ("users", "can_validate_member_cards", "BOOLEAN NOT NULL DEFAULT 0"),
         ("users", "validator_approved_by", "INTEGER"),
         ("users", "validator_approved_at", "DATETIME"),
         ("member_profiles", "athlete_nickname", "VARCHAR(100)"),

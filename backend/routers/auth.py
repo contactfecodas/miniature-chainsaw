@@ -48,11 +48,22 @@ def _get_google_client_id(db: Session) -> str:
 def serialize_user_session(user: User, db: Session) -> dict:
     p = user.profile
     is_write = user.access_mode != "read_only"
-    is_validator_ok = (user.role in ("president", "vice_president")) or bool(user.validator_approved)
+    is_top_lead = user.role in ("president", "vice_president")
+    is_file_writer = is_write and user.role in ("president", "vice_president", "secretaire_general")
+    can_val_licenses = is_write and (is_top_lead or bool(user.can_validate_licenses))
+    can_val_cards = is_write and (is_top_lead or bool(user.can_validate_member_cards))
+    is_validator_ok = is_top_lead or bool(user.validator_approved) or can_val_licenses or can_val_cards
+
     permissions = {
         "can_write": is_write,
+        "can_edit_members_file": is_file_writer,
+        "members_file_read_only": not is_file_writer,
+        "can_manage_rights": is_write and is_top_lead,
+        "can_validate_licenses": can_val_licenses,
+        "can_validate_member_cards": can_val_cards,
+        "can_invalidate_licenses": can_val_licenses,
         "validator_approved": is_validator_ok,
-        "can_view_members": user.role in (
+        "can_view_members": can_val_licenses or can_val_cards or user.role in (
             "entraineur", "coach_national", "coach_adjoint",
             "directeur_technique", "directeur_technique_adjoint",
             "secretaire_general", "secretaire_general_adjoint",
@@ -60,30 +71,26 @@ def serialize_user_session(user: User, db: Session) -> dict:
             "tresorier", "president", "vice_president",
             "observateur", "staff_medical", "interprete", "juge", "staff_technique",
         ),
-        "can_view_registry": user.role in (
+        "can_view_registry": can_val_licenses or can_val_cards or user.role in (
             "president", "vice_president",
             "secretaire_general", "secretaire_general_adjoint",
             "directeur_technique", "directeur_technique_adjoint",
             "president_ligue", "dt_ligue",
             "coach_national", "entraineur", "coach_adjoint",
         ),
-        "can_validate_step1": is_write and is_validator_ok and user.role in (
-            "president_ligue", "dt_ligue",
-            "directeur_technique", "directeur_technique_adjoint", "coach_national",
-            "president", "vice_president",
-        ),
+        "can_validate_step1": can_val_licenses,
         "can_validate_step2": is_write and is_validator_ok and user.role in ("president", "vice_president", "secretaire_general"),
         "can_confirm_payment": is_write and is_validator_ok and user.role in ("tresorier", "president", "vice_president", "secretaire_general"),
-        "can_validate_coach": is_write and is_validator_ok and user.role in ("directeur_technique", "directeur_technique_adjoint", "coach_national", "president", "vice_president"),
-        "can_validate_dt": is_write and is_validator_ok and user.role in ("directeur_technique", "directeur_technique_adjoint", "coach_national", "president", "vice_president"),
+        "can_validate_coach": can_val_licenses,
+        "can_validate_dt": can_val_licenses,
         "can_validate_sg": is_write and is_validator_ok and user.role in ("secretaire_general", "president", "vice_president"),
         "can_validate_president": is_write and user.role in ("president", "vice_president", "secretaire_general") and is_validator_ok,
-        "can_coach_review": is_write and is_validator_ok and user.role in ("entraineur", "coach_national", "coach_adjoint", "directeur_technique", "directeur_technique_adjoint", "president"),
+        "can_coach_review": can_val_licenses,
         "can_manage_events": is_write and user.role in ("secretaire_general", "secretaire_general_adjoint", "directeur_technique", "directeur_technique_adjoint", "president", "vice_president"),
         "can_manage_finance": is_write and user.role in ("tresorier", "president", "vice_president"),
         "can_view_finance": user.role in ("tresorier", "president", "vice_president", "secretaire_general", "secretaire_general_adjoint", "observateur"),
         "can_send_messages": is_write and user.role in ("secretaire_general", "secretaire_general_adjoint", "directeur_technique", "directeur_technique_adjoint", "president", "vice_president", "entraineur", "coach_national"),
-        "can_admin": is_write and user.role in ("president", "vice_president"),
+        "can_admin": is_write and is_top_lead,
         "can_view_audit": user.role in ("president", "vice_president", "secretaire_general", "secretaire_general_adjoint", "observateur"),
     }
     return {
@@ -97,6 +104,8 @@ def serialize_user_session(user: User, db: Session) -> dict:
             "must_change_password": bool(user.must_change_password),
             "access_mode": user.access_mode,
             "validator_approved": is_validator_ok,
+            "can_validate_licenses": can_val_licenses,
+            "can_validate_member_cards": can_val_cards,
             "preferred_language": user.preferred_language,
             "is_active": user.is_active,
             "google_linked": bool(user.google_sub),
@@ -225,7 +234,7 @@ def register(payload: RegisterRequest, request: Request, db: Session = Depends(g
         phone_primary=phone,
         whatsapp_number=phone,
         league_name=payload.league_name.strip() if payload.league_name else None,
-        federation_function=role_function_labels.get(req_role) if is_official_request else None,
+        federation_function=role_function_labels.get(req_role) if is_official_request else (payload.sub_category or "Danseur / Athlète"),
         notification_channel="both" if (email and phone) else ("email" if email else "whatsapp"),
     )
     db.add(profile)

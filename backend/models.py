@@ -77,6 +77,9 @@ class User(Base):
     requested_role = Column(String(40), nullable=True)  # Pending official role requested at registration
     account_status = Column(String(20), nullable=False, default="active")  # active | pending_approval | rejected
     validator_approved = Column(Boolean, default=False, nullable=False)
+    # Granular validation permissions assigned/revoked by President or Vice-President
+    can_validate_licenses = Column(Boolean, default=False, nullable=False)
+    can_validate_member_cards = Column(Boolean, default=False, nullable=False)
     validator_approved_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     validator_approved_at = Column(DateTime, nullable=True)
     preferred_language = Column(String(5), nullable=False, default="fr")

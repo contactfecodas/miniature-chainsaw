@@ -109,15 +109,38 @@ class UserRoleUpdateRequest(BaseModel):
     role: str
     access_mode: str = "read_write"  # read_write | read_only
     validator_approved: Optional[bool] = None
+    can_validate_licenses: Optional[bool] = None
+    can_validate_member_cards: Optional[bool] = None
     is_active: bool = True
     managed_club_id: Optional[int] = None
     managed_discipline_id: Optional[int] = None
+
+
+class MemberRightsUpdateRequest(BaseModel):
+    can_validate_licenses: Optional[bool] = None
+    can_validate_member_cards: Optional[bool] = None
+    role: Optional[str] = None
+    access_mode: Optional[str] = None
+    is_active: Optional[bool] = None
+    league_name: Optional[str] = None
+    comment: Optional[str] = None
+
+
+class CardValidationRequest(BaseModel):
+    decision: str = Field(..., pattern="^(validate|invalidate)$")
+    comment: Optional[str] = None
+
+
+class LicenseInvalidateRequest(BaseModel):
+    comment: Optional[str] = None
 
 
 class ValidatorApprovalRequest(BaseModel):
     approved: bool = True
     role: Optional[str] = None
     access_mode: Optional[str] = "read_write"
+    can_validate_licenses: Optional[bool] = None
+    can_validate_member_cards: Optional[bool] = None
     comment: Optional[str] = None
 
 
