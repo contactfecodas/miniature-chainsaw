@@ -178,3 +178,173 @@ def notify_member(
             logs.append(log)
 
     return logs
+
+
+def notify_all_license_validators(
+    db: Session,
+    subject: str,
+    body: str,
+    related_entity: str,
+    action_url: Optional[str] = None,
+    league_name: Optional[str] = None,
+    exclude_user_id: Optional[int] = None,
+    step2_only: bool = False,
+) -> list:
+    """
+    Sends deduplicated Email + WhatsApp alerts to EVERY active license validator in the database
+    (Président, Vice-Président, SG, DTN, Coach National, Président de Ligue, Admins, and any member
+    explicitly granted `can_validate_licenses=True`) PLUS official federation settings contacts.
+    """
+    from sqlalchemy.orm import joinedload
+    from backend.models import User
+    from backend.seed import get_setting
+
+    seen_emails = set()
+    seen_phones = set()
+    notified_labels = []
+
+    def _dispatch(label: str, mail_addr: Optional[str], tel_addr: Optional[str]):
+        sent_any = False
+        m_clean = (mail_addr or "").strip().lower()
+        p_clean = normalize_phone(tel_addr) if tel_addr else None
+        if m_clean and m_clean not in seen_emails:
+            seen_emails.add(m_clean)
+            send_email_notification(
+                db, m_clean, subject, body, recipient_name=label, action_url=action_url, related_entity=related_entity
+            )
+            sent_any = True
+        if p_clean and p_clean not in seen_phones:
+            seen_phones.add(p_clean)
+            send_whatsapp_notification(
+                db, p_clean, body, recipient_name=label, subject=subject, action_url=action_url, related_entity=related_entity
+            )
+            sent_any = True
+        if sent_any:
+            notified_labels.append(label)
+
+    # 1. Official federation settings contacts
+    official_contacts = [
+        ("Président FECODAS", get_setting(db, "president_email", settings.PRESIDENT_EMAIL), get_setting(db, "president_phone", settings.PRESIDENT_PHONE)),
+        ("Vice-Président FECODAS", get_setting(db, "vice_president_email", settings.VICE_PRESIDENT_EMAIL), get_setting(db, "vice_president_phone", settings.VICE_PRESIDENT_PHONE)),
+        ("Secrétaire Général FECODAS", get_setting(db, "sg_email", settings.SG_EMAIL), get_setting(db, "sg_phone", settings.SG_PHONE)),
+        ("Directeur Technique National (DTN)", get_setting(db, "technical_director_email", settings.TECHNICAL_DIRECTOR_EMAIL), get_setting(db, "technical_director_phone", settings.TECHNICAL_DIRECTOR_PHONE)),
+    ]
+    if not step2_only:
+        official_contacts.append(("Coach National FECODAS", get_setting(db, "coach_email", "coach.national@fecodas.cd"), get_setting(db, "coach_phone", "+243810000005")))
+    for lbl, m, p in official_contacts:
+        _dispatch(lbl, m, p)
+
+    # 2. All active database validators (including custom delegated `can_validate_licenses=True` members & league presidents!)
+    allowed_roles = (
+        ("president", "vice_president", "secretaire_general", "directeur_technique")
+        if step2_only
+        else (
+            "president", "vice_president", "secretaire_general",
+            "directeur_technique", "directeur_technique_adjoint",
+            "coach_national", "president_ligue",
+        )
+    )
+    users = db.query(User).options(joinedload(User.profile)).filter(User.is_active == True).all()
+    for u in users:
+        if exclude_user_id and u.id == exclude_user_id:
+            continue
+        if u.access_mode == "read_only":
+            continue
+        is_val = (
+            bool(getattr(u, "is_admin", False))
+            or bool(u.can_validate_licenses)
+            or (u.role in allowed_roles and (u.role in ("president", "vice_president") or bool(u.validator_approved)))
+        )
+        if not is_val:
+            continue
+        # Scope league presidents to their own league when both are specified
+        if u.role == "president_ligue" and league_name and u.profile and u.profile.league_name:
+            if u.profile.league_name.strip().lower() != league_name.strip().lower():
+                continue
+        prof = u.profile
+        name = f"{prof.first_name} {prof.last_name}".strip() if prof else (u.email or u.phone or f"Validateur#{u.id}")
+        mail = (prof.email if prof else None) or u.email
+        tel = (prof.whatsapp_number if prof else None) or (prof.phone_primary if prof else None) or u.phone
+        _dispatch(f"{name} ({u.role})", mail, tel)
+
+    return notified_labels
+
+
+def notify_all_service_card_validators(
+    db: Session,
+    subject: str,
+    body: str,
+    related_entity: str,
+    league_name: Optional[str] = None,
+    exclude_user_id: Optional[int] = None,
+    action_url: Optional[str] = None,
+) -> list:
+    """
+    Sends deduplicated Email + WhatsApp alerts to EVERY active Carte de Service validator in the database
+    (Président, Vice-Président, SG, SG Adjoint, DTN, Admin Système, Président de Ligue, Admins, and any member
+    explicitly granted `can_validate_member_cards=True`) PLUS official federation settings contacts.
+    """
+    from sqlalchemy.orm import joinedload
+    from backend.models import User
+    from backend.seed import get_setting
+
+    seen_emails = set()
+    seen_phones = set()
+    notified_labels = []
+
+    def _dispatch(label: str, mail_addr: Optional[str], tel_addr: Optional[str]):
+        sent_any = False
+        m_clean = (mail_addr or "").strip().lower()
+        p_clean = normalize_phone(tel_addr) if tel_addr else None
+        if m_clean and m_clean not in seen_emails:
+            seen_emails.add(m_clean)
+            send_email_notification(
+                db, m_clean, subject, body, recipient_name=label, action_url=action_url, related_entity=related_entity
+            )
+            sent_any = True
+        if p_clean and p_clean not in seen_phones:
+            seen_phones.add(p_clean)
+            send_whatsapp_notification(
+                db, p_clean, body, recipient_name=label, subject=subject, action_url=action_url, related_entity=related_entity
+            )
+            sent_any = True
+        if sent_any:
+            notified_labels.append(label)
+
+    # 1. Official hierarchy contacts (Président, Vice-Président, SG, DTN)
+    for lbl, m, p in [
+        ("Président FECODAS", get_setting(db, "president_email", settings.PRESIDENT_EMAIL), get_setting(db, "president_phone", settings.PRESIDENT_PHONE)),
+        ("Vice-Président FECODAS", get_setting(db, "vice_president_email", settings.VICE_PRESIDENT_EMAIL), get_setting(db, "vice_president_phone", settings.VICE_PRESIDENT_PHONE)),
+        ("Secrétaire Général FECODAS", get_setting(db, "sg_email", settings.SG_EMAIL), get_setting(db, "sg_phone", settings.SG_PHONE)),
+        ("Directeur Technique National (DTN)", get_setting(db, "technical_director_email", settings.TECHNICAL_DIRECTOR_EMAIL), get_setting(db, "technical_director_phone", settings.TECHNICAL_DIRECTOR_PHONE)),
+    ]:
+        _dispatch(lbl, m, p)
+
+    # 2. All active database Carte de Service validators (including delegated `can_validate_member_cards=True` & league presidents!)
+    card_roles = (
+        "president", "vice_president", "secretaire_general", "secretaire_general_adjoint",
+        "directeur_technique", "admin_systeme", "president_ligue",
+    )
+    users = db.query(User).options(joinedload(User.profile)).filter(User.is_active == True).all()
+    for u in users:
+        if exclude_user_id and u.id == exclude_user_id:
+            continue
+        if u.access_mode == "read_only":
+            continue
+        is_val = (
+            bool(getattr(u, "is_admin", False))
+            or bool(u.can_validate_member_cards)
+            or (u.role in card_roles and (u.role in ("president", "vice_president", "admin_systeme") or bool(u.validator_approved)))
+        )
+        if not is_val:
+            continue
+        if u.role == "president_ligue" and league_name and u.profile and u.profile.league_name:
+            if u.profile.league_name.strip().lower() != league_name.strip().lower():
+                continue
+        prof = u.profile
+        name = f"{prof.first_name} {prof.last_name}".strip() if prof else (u.email or u.phone or f"Validateur#{u.id}")
+        mail = (prof.email if prof else None) or u.email
+        tel = (prof.whatsapp_number if prof else None) or (prof.phone_primary if prof else None) or u.phone
+        _dispatch(f"{name} ({u.role})", mail, tel)
+
+    return notified_labels

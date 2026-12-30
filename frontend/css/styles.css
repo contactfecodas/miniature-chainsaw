@@ -581,6 +581,43 @@ table.data-table tr:hover td { background: #FAFBFD; }
 }
 .sidebar-backdrop.open { display: block; }
 
+/* ==================== PASSWORD VISIBILITY TOGGLE ==================== */
+.pw-field-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+.pw-field-wrap input.form-control {
+  padding-right: 44px;
+  margin-top: 0 !important;
+}
+.pw-toggle-btn {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+.pw-toggle-btn:hover {
+  color: var(--navy);
+  background: #F1F5F9;
+}
+.pw-toggle-btn:focus-visible {
+  outline: 2px solid var(--royal);
+  outline-offset: 1px;
+}
+
 /* ==================== RESPONSIVE MOBILE-FIRST ==================== */
 @media (max-width: 960px) {
   .sidebar {

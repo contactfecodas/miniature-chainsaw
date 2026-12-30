@@ -1619,7 +1619,7 @@ window.ViewsModules = {
                   <th>Catégorie &amp; Fonction</th>
                   <th>Matricule</th>
                   <th>Statut Carte de Service</th>
-                  <th>Validation Hiérarchique</th>
+                  <th>Validation (Accepter / Refuser)</th>
                 </tr>
               </thead>
               <tbody>
@@ -1639,21 +1639,17 @@ window.ViewsModules = {
                       <td><b>${esc(m.official_matricule || 'En attente')}</b></td>
                       <td>${statusBadge(cStatus)}</td>
                       <td style="white-space:nowrap;">
-                        ${!isPres && m.card_validation_status === 'pending_card_step1' && ['secretaire_general', 'secretaire_general_adjoint', 'directeur_technique', 'president_ligue'].includes(user.role) ? `
-                          <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardStepDecision(${m.id}, 'card-step1', 'approve', '${esc(m.full_name)}')">✓ Étape 1</button>
-                          <button class="btn btn-danger btn-sm" onclick="ViewsModules.memberCardStepDecision(${m.id}, 'card-step1', 'reject', '${esc(m.full_name)}')">✗ Refuser</button>
-                        ` : ''}
-                        ${!isPres && m.card_validation_status === 'pending_card_step2' && ['secretaire_general', 'president', 'vice_president'].includes(user.role) ? `
-                          <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardStepDecision(${m.id}, 'card-step2', 'approve', '${esc(m.full_name)}')">✓ Étape 2</button>
-                          <button class="btn btn-danger btn-sm" onclick="ViewsModules.memberCardStepDecision(${m.id}, 'card-step2', 'reject', '${esc(m.full_name)}')">✗ Refuser</button>
-                        ` : ''}
                         ${!isPres && (permissions.is_admin || ['president', 'vice_president', 'secretaire_general', 'directeur_technique', 'admin_systeme'].includes(user.role)) ? `
-                          <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, 'validate', '${esc(m.full_name)}')">✓ Valider</button>
-                          <button class="btn btn-danger btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, '${cStatus === 'approved' ? 'invalidate' : 'refuse'}', '${esc(m.full_name)}')">✗ ${cStatus === 'approved' ? 'Invalider' : 'Refuser'}</button>
+                          <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, 'validate', '${esc(m.full_name)}')">✓ Accepter</button>
+                          <button class="btn btn-danger btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, '${cStatus === 'approved' ? 'invalidate' : 'refuse'}', '${esc(m.full_name)}')">✗ ${cStatus === 'approved' ? 'Invalider (motif)' : 'Refuser (motif)'}</button>
+                        ` : ''}
+                        ${!isPres && !permissions.is_admin && m.card_validation_status === 'pending_card_step1' && ['secretaire_general_adjoint', 'president_ligue'].includes(user.role) ? `
+                          <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardStepDecision(${m.id}, 'card-step1', 'approve', '${esc(m.full_name)}')">✓ Accepter (Étape 1)</button>
+                          <button class="btn btn-danger btn-sm" onclick="ViewsModules.memberCardStepDecision(${m.id}, 'card-step1', 'reject', '${esc(m.full_name)}')">✗ Refuser (motif)</button>
                         ` : ''}
                         ${isPres && permissions.can_validate_presidency_cards ? `
-                          <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, 'validate', '${esc(m.full_name)}')">✓ Valider (Admin Système)</button>
-                          <button class="btn btn-danger btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, 'invalidate', '${esc(m.full_name)}')">✗ Invalider</button>
+                          <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, 'validate', '${esc(m.full_name)}')">✓ Accepter (Admin Système)</button>
+                          <button class="btn btn-danger btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, 'invalidate', '${esc(m.full_name)}')">✗ Invalider (motif)</button>
                         ` : (isPres ? `<span class="badge badge-gold">★ Direction Nationale</span>` : '')}
                       </td>
                     </tr>

@@ -33,6 +33,7 @@ from backend.security import (
 )
 from backend.seed import get_setting
 from backend.services.notifications import (
+    notify_all_service_card_validators,
     notify_member,
     send_email_notification,
     send_whatsapp_notification,
@@ -56,7 +57,11 @@ def serialize_user_session(user: User, db: Session) -> dict:
     is_sys_admin = user.role == "admin_systeme"
     is_top_lead = is_admin or user.role in ("president", "vice_president", "admin_systeme")
     is_file_writer = is_write and (is_admin or user.role in ("president", "vice_president", "secretaire_general", "admin_systeme"))
-    can_val_licenses = is_write and (is_top_lead or bool(user.can_validate_licenses))
+    can_val_licenses = is_write and (
+        is_top_lead
+        or bool(user.can_validate_licenses)
+        or (bool(user.validator_approved) and user.role in ("secretaire_general", "directeur_technique"))
+    )
     can_val_cards = is_write and (
         is_top_lead
         or bool(user.can_validate_member_cards)
@@ -272,70 +277,75 @@ def register(payload: RegisterRequest, request: Request, db: Session = Depends(g
     vp_tel = get_setting(db, "vice_president_phone", settings.VICE_PRESIDENT_PHONE)
 
     if is_official_request:
-        # Notify candidate & alert President, Vice-President, SG, and DTN (and League President if league member)!
+        # Notify candidate & alert ALL active Carte de Service validators (Président, Vice-Président, SG, DTN, Président de Ligue, Admins & delegated validators)!
         notify_member(
             db, profile,
             "[FECODAS] Demande de Carte de Service / compte officiel reçue",
-            f"Bonjour {profile.first_name}, votre demande de Carte de Service ({req_role}) a bien été enregistrée. Elle suit le circuit de validation hiérarchique (Président, Vice-Président, SG ou DTN).",
+            f"Bonjour {profile.first_name}, votre demande de Carte de Service ({req_role}) a bien été enregistrée. Les validateurs habilités ont été alertés par Email et WhatsApp.",
             related_entity=f"account:{user.id}",
         )
         subj = f"[FECODAS] Nouvelle demande de Carte de Service — {profile.first_name} {profile.last_name} ({req_role})"
         msg = (
-            f"Une demande de Carte de Service / compte officiel a été faite pour {profile.first_name} {profile.last_name} :\n"
+            f"Alerte Validateur : une nouvelle demande de Carte de Service / compte officiel a été soumise pour {profile.first_name} {profile.last_name} :\n"
             f"- Fonction demandée : {role_function_labels.get(req_role, req_role)} ({category})\n"
             f"- Ligue : {profile.league_name or 'Nationale'}\n"
             f"- Contact : {email or '—'} / {phone or '—'}\n"
             f"Connectez-vous au portail FECODAS pour valider ou refuser cette Carte de Service."
         )
+        # Keep account-level alert for Presidency & Admin inbox actions, plus full deduplicated validator broadcast for member_card
         for lbl, m_addr, p_addr in [("Président", pres_mail, pres_tel), ("Vice-Président", vp_mail, vp_tel)]:
             send_email_notification(db, m_addr, subj, msg, recipient_name=f"{lbl} FECODAS", related_entity=f"account:{user.id}")
             send_whatsapp_notification(db, p_addr, msg, recipient_name=f"{lbl} FECODAS", subject=subj, related_entity=f"account:{user.id}")
 
-        # Notify Step 1 hierarchy validators (SG, DTN, or Président de Ligue for league members)
-        is_league_sub_member = (req_role in ("secretaire_ligue", "dt_ligue", "entraineur", "coach_adjoint")) or (
-            bool(profile.league_name) and req_role != "president_ligue" and "kinshasa" not in (profile.league_name or "").lower()
+        notify_all_service_card_validators(
+            db,
+            subject=subj,
+            body=msg,
+            related_entity=f"member_card:{profile.id}",
+            league_name=profile.league_name,
+            exclude_user_id=user.id,
         )
-        if initial_card_status == "pending_card_step1":
-            if is_league_sub_member and profile.league_name:
-                lps = db.query(User).join(MemberProfile).filter(
-                    User.role == "president_ligue",
-                    User.is_active == True,
-                    MemberProfile.league_name == profile.league_name,
-                ).all()
-                for lp in lps:
-                    if lp.profile:
-                        notify_member(
-                            db, lp.profile,
-                            f"[FECODAS] 1ère validation Carte de Service (Ligue) requise — {profile.first_name} {profile.last_name}",
-                            msg,
-                            related_entity=f"member_card:{profile.id}",
-                        )
-            else:
-                sg_mail = get_setting(db, "sg_email", settings.SG_EMAIL)
-                sg_tel = get_setting(db, "sg_phone", settings.SG_PHONE)
-                dt_mail = get_setting(db, "technical_director_email", settings.TECHNICAL_DIRECTOR_EMAIL)
-                dt_tel = get_setting(db, "technical_director_phone", settings.TECHNICAL_DIRECTOR_PHONE)
-                send_email_notification(db, sg_mail, f"[FECODAS] Validation Carte de Service (SG) — {profile.first_name} {profile.last_name}", msg, recipient_name="Secrétaire Général FECODAS", related_entity=f"member_card:{profile.id}")
-                send_whatsapp_notification(db, sg_tel, msg, recipient_name="Secrétaire Général FECODAS", subject=subj, related_entity=f"member_card:{profile.id}")
-                send_email_notification(db, dt_mail, f"[FECODAS] Validation Carte de Service (DTN) — {profile.first_name} {profile.last_name}", msg, recipient_name="Directeur Technique National (DTN)", related_entity=f"member_card:{profile.id}")
-                send_whatsapp_notification(db, dt_tel, msg, recipient_name="Directeur Technique National (DTN)", subject=subj, related_entity=f"member_card:{profile.id}")
     else:
+        # Auto-create the athlete's season LicenseApplication in pending_step1 immediately so validators see it right away!
+        from backend.models import LicenseApplication
+        from backend.services.notifications import notify_all_license_validators
+
+        auto_app = LicenseApplication(
+            profile_id=profile.id,
+            season_year=datetime.now().year,
+            request_national_license=True,
+            request_international_license=False,
+            response_channel=profile.notification_channel or "both",
+            status="pending_step1",
+            applicant_note="Demande de licence créée automatiquement à l'inscription.",
+        )
+        profile.license_status = "pending_step1"
+        db.add(auto_app)
+        db.flush()
+
         notify_member(
             db, profile,
-            "[FECODAS] Bienvenue ! Compte athlète créé",
-            f"Bonjour {profile.first_name}, votre compte FECODAS est actif. Complétez votre profil et soumettez votre demande de licence.",
-            related_entity=f"account:{user.id}",
+            "[FECODAS] Bienvenue ! Compte athlète créé & Demande de Licence enregistrée",
+            f"Bonjour {profile.first_name}, votre compte FECODAS est actif et votre demande de Licence #{auto_app.id} est en attente de 1ère validation (Président, Vice-Président, SG ou Directeur Technique).",
+            related_entity=f"license:{auto_app.id}",
         )
-        # Always inform BOTH Presidents of any new member registration
-        subj_d = f"[FECODAS] Nouvelle inscription athlète / artiste — {profile.first_name} {profile.last_name}"
+        subj_d = f"[FECODAS] Nouvelle demande de Licence #{auto_app.id} — {profile.first_name} {profile.last_name}"
         msg_d = (
-            f"Une nouvelle inscription a été effectuée pour {profile.first_name} {profile.last_name} ({profile.federation_function or 'Athlète'}).\n"
+            f"Alerte Validateur : un nouvel athlète / danseur vient de s'inscrire et attend la 1ère validation de sa Licence :\n"
+            f"- Athlète : {profile.first_name} {profile.last_name} ({profile.federation_function or 'Athlète'})\n"
             f"- Ligue : {profile.league_name or 'Kinshasa / Nationale'}\n"
-            f"- Contact : {email or '—'} / {phone or '—'}"
+            f"- Contact : {email or '—'} / {phone or '—'}\n"
+            f"Connectez-vous au portail FECODAS (Licences & Cartes de Service) pour Accepter ou Refuser avec motif."
         )
-        for lbl, m_addr, p_addr in [("Président", pres_mail, pres_tel), ("Vice-Président", vp_mail, vp_tel)]:
-            send_email_notification(db, m_addr, subj_d, msg_d, recipient_name=f"{lbl} FECODAS", related_entity=f"account:{user.id}")
-            send_whatsapp_notification(db, p_addr, msg_d, recipient_name=f"{lbl} FECODAS", subject=subj_d, related_entity=f"account:{user.id}")
+        notify_all_license_validators(
+            db,
+            subject=subj_d,
+            body=msg_d,
+            related_entity=f"license:{auto_app.id}",
+            league_name=profile.league_name,
+            exclude_user_id=user.id,
+            step2_only=False,
+        )
 
     db.add(AuditLog(
         actor_user_id=user.id,

@@ -306,12 +306,12 @@ def test_cards_ministry_header_validity_rules_and_league_validation(client):
     assert "Ligue de Lubumbashi (Haut-Katanga)" in catalog["leagues"]
     assert "Artiste" in catalog["categories"]["danseur"]["sub_categories"]
 
-    # BEFORE PAYMENT: Dancer/Artiste CANNOT download license PDF or active QR -> hatched card + horizontal bar "DEMANDE EN COURS"!
+    # BEFORE PAYMENT: Dancer/Artiste CANNOT download license PDF or active QR -> hatched card + oblique bar "DEMANDE EN COURS"!
     unpaid_card = client.get("/api/licenses/my-card", headers=h_dl).json()
     assert unpaid_card["can_download_license"] is False
     assert unpaid_card["payment_required"] is True
     assert unpaid_card["hatched_card"] is True
-    assert unpaid_card["horizontal_bar_text"] == "DEMANDE EN COURS"
+    assert unpaid_card["oblique_bar_text"] == "DEMANDE EN COURS"
     assert unpaid_card["oblique_watermark"] is True
     assert unpaid_card["card_code"] == "DEMANDE EN COURS"
     assert unpaid_card["pdf_url"] is None
@@ -518,11 +518,12 @@ def test_member_card_4_tier_hierarchy_and_visibility_lock(client):
     assert r_sga.status_code == 201
     sga_pid = r_sga.json()["profile"]["id"]
     h_sga = login(client, "sga@fecodas.cd", "SgaPass2026!")
-    # Card NOT visible before hierarchy validates -> hatched card + horizontal bar "EN COURS" + 403 on PDF!
+    # Card NOT visible before hierarchy validates -> hatched card + oblique bar "EN COURS" + 403 on PDF!
     sga_card_before = client.get("/api/licenses/my-card", headers=h_sga).json()
     assert sga_card_before["card_visible"] is False
     assert sga_card_before["hatched_card"] is True
-    assert sga_card_before["horizontal_bar_text"] == "EN COURS"
+    assert sga_card_before["oblique_watermark"] is True
+    assert sga_card_before["oblique_bar_text"] == "EN COURS"
     assert sga_card_before["card_code"] == "EN COURS"
     assert client.get("/api/licenses/my-card/pdf", headers=h_sga).status_code == 403
     # SG cannot validate SG Adjoint card -> 403!
@@ -725,3 +726,137 @@ def test_strict_dissociation_service_card_vs_athlete_license(client):
 
     v_lic = client.get(f"/api/licenses/verify/{urllib.parse.quote(d1_card['license_number'], safe='')}").json()
     assert v_lic["valid"] is True and v_lic["document_kind"] == "athlete_license"
+
+
+def test_all_designated_validators_alerted_on_license_and_service_card_requests(client):
+    h_vp = login(client, "tmateta.feco@gmail.com", "TheoPrivatePassword2026!")
+
+    # Create a custom delegated validator and grant them BOTH license & service card validation rights!
+    r_val = client.post("/api/auth/register", json={
+        "email": "delegated.validator@fecodas.cd",
+        "phone": "+243899001122",
+        "password": "DelegatedVal2026!",
+        "first_name": "Junior",
+        "last_name": "Mbala",
+        "profile_category": "staff_technique",
+        "requested_role": "coach_national",
+    })
+    assert r_val.status_code == 201
+    val_uid = r_val.json()["user"]["id"]
+    assert client.post(f"/api/members/users/{val_uid}/approve-account", headers=h_vp, json={"approved": True}).status_code == 200
+    assert client.put(f"/api/members/users/{val_uid}/rights", headers=h_vp, json={
+        "can_validate_licenses": True,
+        "can_validate_member_cards": True,
+    }).status_code == 200
+    h_val = login(client, "delegated.validator@fecodas.cd", "DelegatedVal2026!")
+
+    # 1. A new Athlete submits a License request -> delegated validator + hierarchy MUST be alerted!
+    r_ath = client.post("/api/auth/register", json={
+        "email": "alert.dancer@fecodas.cd",
+        "password": "AlertDancer2026!",
+        "first_name": "Chancelvie",
+        "last_name": "Mbuyi",
+        "profile_category": "danseur",
+    })
+    assert r_ath.status_code == 201
+    h_ath = login(client, "alert.dancer@fecodas.cd", "AlertDancer2026!")
+    r_lic = client.post("/api/licenses/apply", headers=h_ath, json={
+        "season_year": 2026,
+        "request_national_license": True,
+        "request_international_license": False,
+        "response_channel": "email",
+    })
+    assert r_lic.status_code == 200
+
+    outbox_after_lic = client.get("/api/messaging/outbox?limit=40", headers=h_val).json()
+    assert any(
+        n.get("recipient_address") == "delegated.validator@fecodas.cd"
+        and "Chancelvie Mbuyi" in (n.get("subject") or "")
+        for n in outbox_after_lic
+    )
+    assert any(
+        n.get("recipient_address") == "+243899001122"
+        and "Chancelvie Mbuyi" in (n.get("subject") or "")
+        for n in outbox_after_lic
+    )
+
+    # 2. A new Staff member registers for a Carte de Service -> delegated validator + hierarchy MUST be alerted!
+    r_svc = client.post("/api/auth/register", json={
+        "email": "alert.staff@fecodas.cd",
+        "password": "AlertStaff2026!",
+        "first_name": "Benoit",
+        "last_name": "Tshisekedi",
+        "profile_category": "staff_medical",
+        "requested_role": "staff_medical",
+    })
+    assert r_svc.status_code == 201
+
+    outbox_after_svc = client.get("/api/messaging/outbox?limit=40", headers=h_val).json()
+    assert any(
+        n.get("recipient_address") == "delegated.validator@fecodas.cd"
+        and "Benoit Tshisekedi" in (n.get("subject") or "")
+        for n in outbox_after_svc
+    )
+    assert any(
+        n.get("recipient_address") == "+243899001122"
+        and "Benoit Tshisekedi" in (n.get("subject") or "")
+        for n in outbox_after_svc
+    )
+    # Dashboard stats for validator exposes pending_service_cards > 0!
+    stats_val = client.get("/api/admin/dashboard-stats", headers=h_val).json()
+    assert stats_val["members"]["pending_service_cards"] >= 1
+
+
+def test_registered_athlete_auto_appears_in_queue_and_step1_by_pres_vp_sg_dt(client):
+    h_pres = login(client, "spdservs@gmail.com", "Fecodas2026!")
+    h_vp = login(client, "tmateta.feco@gmail.com", "TheoPrivatePassword2026!")
+    h_sg = login(client, "fistondimoke@gmail.com", "SgOwnPassword2026!")
+    h_dt = login(client, "khevinnemakengo52@gmail.com", "DtOwnPassword2026!")
+
+    # Athlete registers WITHOUT clicking any extra apply button (just like MAZA Jean!)
+    r_maza = client.post("/api/auth/register", json={
+        "email": "maza.jean@fecodas.cd",
+        "password": "MazaJean2026!",
+        "first_name": "Jean",
+        "last_name": "MAZA",
+        "profile_category": "danseur",
+        "league_name": "Ligue de Kinshasa",
+    })
+    assert r_maza.status_code == 201
+    maza_pid = r_maza.json()["profile"]["id"]
+
+    # Théo MATETA (VP & Admin) IMMEDIATELY sees MAZA Jean in GET /api/licenses in pending_step1!
+    vp_queue = client.get("/api/licenses", headers=h_vp).json()
+    maza_app = next((a for a in vp_queue if a["profile_id"] == maza_pid), None)
+    assert maza_app is not None
+    assert maza_app["status"] == "pending_step1"
+
+    # SG can perform Step 1 validation (Accepter -> pending_step2)!
+    r_sg_s1 = client.post(f"/api/licenses/{maza_app['id']}/validate-step1", headers=h_sg, json={"decision": "approve", "comment": "Accepté 1ère validation par SG"})
+    assert r_sg_s1.status_code == 200 and r_sg_s1.json()["status"] == "pending_step2"
+
+    # Another athlete registers -> VP refuses in Step 1 WITH explicit reason -> status=rejected & rejection_reason recorded!
+    r_ath2 = client.post("/api/auth/register", json={
+        "email": "refuse.test@fecodas.cd",
+        "password": "RefuseTest2026!",
+        "first_name": "Paul",
+        "last_name": "Kumba",
+        "profile_category": "danseur",
+        "league_name": "Ligue de Kinshasa",
+    })
+    assert r_ath2.status_code == 201
+    ath2_pid = r_ath2.json()["profile"]["id"]
+    ath2_app = next(a for a in client.get("/api/licenses", headers=h_vp).json() if a["profile_id"] == ath2_pid)
+    r_rej = client.post(f"/api/licenses/{ath2_app['id']}/validate-step1", headers=h_vp, json={
+        "decision": "reject",
+        "comment": "Photo d'identité manquante sur le dossier.",
+    })
+    assert r_rej.status_code == 200
+    assert r_rej.json()["status"] == "rejected"
+    assert "Photo d'identité manquante" in (r_rej.json()["rejection_reason"] or "")
+
+    # Verify President & DT also have can_validate_step1 == True in /api/auth/me!
+    for hdrs in (h_pres, h_vp, h_sg, h_dt):
+        perms = client.get("/api/auth/me", headers=hdrs).json()["permissions"]
+        assert perms["can_validate_step1"] is True
+        assert perms["can_validate_member_cards"] is True

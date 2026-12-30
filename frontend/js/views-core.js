@@ -647,6 +647,18 @@ window.ViewsCore = {
               <span>🔔 <b>${stats.members.pending_official_accounts} compte(s) officiel(s)</b> en attente de validation Présidence / Vice-Présidence.</span>
               <button class="btn btn-primary btn-sm" onclick="navigate('members')">Valider maintenant</button>
             </div>` : ''}
+        ${(permissions.can_validate_licenses || permissions.can_validate_member_cards) && stats.licenses && ((stats.licenses.pending_step1 || 0) + (stats.licenses.pending_step2 || 0) > 0 || (stats.members && stats.members.pending_service_cards > 0))
+          ? `<div class="alert" style="border-left-color:var(--royal);background:#EEF2FF;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+              <span>🔔 <b>Alerte Validateur :</b>
+                ${((stats.licenses.pending_step1 || 0) + (stats.licenses.pending_step2 || 0)) > 0 ? `<b>${(stats.licenses.pending_step1 || 0) + (stats.licenses.pending_step2 || 0)} demande(s) de Licence</b> ` : ''}
+                ${(stats.members && stats.members.pending_service_cards > 0) ? `${((stats.licenses.pending_step1 || 0) + (stats.licenses.pending_step2 || 0)) > 0 ? 'et ' : ''}<b>${stats.members.pending_service_cards} Carte(s) de Service</b> ` : ''}
+                en attente de validation.
+              </span>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                ${((stats.licenses.pending_step1 || 0) + (stats.licenses.pending_step2 || 0)) > 0 ? `<button class="btn btn-primary btn-sm" onclick="navigate('licenses')">🏅 Valider les Licences</button>` : ''}
+                ${(stats.members && stats.members.pending_service_cards > 0) ? `<button class="btn btn-gold btn-sm" onclick="ViewsCore.renderLicenses(document.getElementById('page-content'), 'rights')">🪪 Valider les Cartes de Service</button>` : ''}
+              </div>
+            </div>` : ''}
         ${isOfficial && permissions.can_write && !permissions.validator_approved && !['observateur', 'interprete', 'staff_medical'].includes(user.role)
           ? `<div class="alert alert-danger">⚠️ <b>Habilitation en attente :</b> votre compte officiel doit d'abord être <b>validé par le Président ou le Vice-Président</b> avant de pouvoir valider des athlètes ou des licences.</div>` : ''}
 
@@ -720,7 +732,7 @@ window.ViewsCore = {
               : 'background:linear-gradient(135deg,#0F2B6B 0%,#1D4ED8 55%,#0F766E 100%);border:2px solid #38BDF8;'}">
               ${((isDancerOnly && profile.license_status !== 'approved') || (isOfficialMember && profile.card_validation_status !== 'approved')) ? `
                 <div style="position:absolute;inset:0;background:repeating-linear-gradient(-45deg,rgba(255,255,255,0.06) 0px,rgba(255,255,255,0.06) 8px,rgba(153,27,27,0.22) 8px,rgba(153,27,27,0.22) 16px);z-index:10;pointer-events:none;"></div>
-                <div style="position:absolute;top:50%;left:0;right:0;transform:translateY(-50%);padding:10px 12px;background:linear-gradient(90deg,rgba(153,27,27,0.96),rgba(214,40,57,0.97),rgba(153,27,27,0.96));border-top:2.5px solid #FDE68A;border-bottom:2.5px solid #FDE68A;text-align:center;z-index:12;box-shadow:0 4px 20px rgba(0,0,0,0.52);pointer-events:none;">
+                <div style="position:absolute;top:50%;left:-24%;right:-24%;transform:translateY(-50%) rotate(-18deg);padding:9px 12px;background:linear-gradient(90deg,rgba(153,27,27,0.96),rgba(214,40,57,0.98),rgba(153,27,27,0.96));border-top:2.5px solid #FDE68A;border-bottom:2.5px solid #FDE68A;text-align:center;z-index:12;box-shadow:0 4px 20px rgba(0,0,0,0.52);pointer-events:none;">
                   <div style="color:#FFFFFF;font-weight:900;font-size:0.9rem;letter-spacing:2.4px;text-transform:uppercase;">${isDancerOnly ? 'DEMANDE EN COURS' : 'EN COURS'}</div>
                   <div style="color:#FDE68A;font-weight:700;font-size:0.66rem;margin-top:2px;">${isDancerOnly ? 'Paiement des frais de licence en attente' : 'Carte de Service en attente de validation hiérarchique'}</div>
                 </div>
@@ -1389,15 +1401,15 @@ window.ViewsCore = {
             <div>
               <div class="card-title">🏅 Licences Fédérales — Athlètes &amp; Danseurs (Validité 1 an)</div>
               <div class="card-subtitle">
-                <b>Circuit réservé exclusivement aux Athlètes / Danseurs :</b> Validation hiérarchique (<b>Président, Vice-Président, SG, DTN</b> / Président de Ligue en province) → <b>Paiement</b> → <b>Envoi automatique de la Licence</b> (hachurée « DEMANDE EN COURS » avant paiement)
+                <b>1ère validation :</b> <b>Président, Vice-Président, Secrétaire Général (SG) ou Directeur Technique (DTN)</b> (+ Président de Ligue en province) → <b>2ème validation</b> → <b>Paiement</b> → <b>Envoi automatique de la Licence</b>
               </div>
             </div>
             ${isAthleteOnly && permissions.can_write ? `<button class="btn btn-gold" id="btn-new-license-app">+ Nouvelle demande de licence ${new Date().getFullYear()}</button>` : ''}
           </div>
           <div class="stepper">
-            <div class="step-pill done"><b>0. Soumission Athlète</b><br/>Accusé instantané + Alerte hiérarchie</div>
-            <div class="step-pill active"><b>1. Étape 1 (Province / Kinshasa)</b><br/>Province : Président de la Ligue<br/>Kinshasa : Directeur Technique (DTN)</div>
-            <div class="step-pill"><b>2. Étape 2 (Validation Nationale)</b><br/>SG / Président National / Vice-Président National</div>
+            <div class="step-pill done"><b>0. Inscription / Demande</b><br/>Visible aussitôt dans la file + Alerte validateurs</div>
+            <div class="step-pill active"><b>1. 1ère Validation</b><br/>Président / Vice-Président / SG / Directeur Technique (DTN)</div>
+            <div class="step-pill"><b>2. 2ème Validation (Nationale)</b><br/>Président / Vice-Président / SG / DTN</div>
             <div class="step-pill"><b>3. Paiement &amp; Licence (1 an)</b><br/>Envoi via le canal choisi à l'inscription</div>
           </div>
         </div>
@@ -1441,16 +1453,17 @@ window.ViewsCore = {
                 </div>
 
                 <div class="stepper" style="margin-top:10px;">
-                  <div class="step-pill ${step1Done ? 'done' : (isStep1Pending ? 'active' : '')}">
-                    <b>Étape 1 : Président Ligue / DT (Kinshasa) / Coach</b><br/>
-                    ${step1Done ? '✓ ' + fmtDateTime(a.dt_validated_at) : 'En attente'}
+                  <div class="step-pill ${step1Done ? 'done' : (isStep1Pending ? 'active' : (a.status === 'rejected' && !step1Done ? 'rejected' : ''))}">
+                    <b>1ère Validation : Président / VP / SG / DTN</b><br/>
+                    ${step1Done ? '✓ ' + fmtDateTime(a.dt_validated_at) : (a.status === 'rejected' && !step1Done ? '✗ Refusé' : 'En attente')}
                     ${a.dt_comment ? `<div style="margin-top:2px;font-style:italic;">"${esc(a.dt_comment)}"</div>` : ''}
+                    ${a.rejection_reason && !step1Done ? `<div style="margin-top:2px;color:#991B1B;font-weight:700;">Motif : ${esc(a.rejection_reason)}</div>` : ''}
                   </div>
-                  <div class="step-pill ${step2Done ? 'done' : (isStep2Pending ? 'active' : (a.status === 'rejected' ? 'rejected' : ''))}">
-                    <b>Étape 2 : SG / Président / Vice-Président</b><br/>
-                    ${step2Done ? '✓ ' + fmtDateTime(a.president_validated_at) : (a.status === 'rejected' ? '✗ Refusé' : 'En attente')}
+                  <div class="step-pill ${step2Done ? 'done' : (isStep2Pending ? 'active' : (a.status === 'rejected' && step1Done ? 'rejected' : ''))}">
+                    <b>2ème Validation : Président / VP / SG / DTN</b><br/>
+                    ${step2Done ? '✓ ' + fmtDateTime(a.president_validated_at) : (a.status === 'rejected' && step1Done ? '✗ Refusé' : 'En attente')}
                     ${a.president_comment ? `<div style="margin-top:2px;font-style:italic;">"${esc(a.president_comment)}"</div>` : ''}
-                    ${a.rejection_reason ? `<div style="margin-top:2px;color:#991B1B;">Motif : ${esc(a.rejection_reason)}</div>` : ''}
+                    ${a.rejection_reason && step1Done ? `<div style="margin-top:2px;color:#991B1B;font-weight:700;">Motif : ${esc(a.rejection_reason)}</div>` : ''}
                   </div>
                   <div class="step-pill ${payDone ? 'done' : (isAwaitPay ? 'active' : '')}">
                     <b>Étape 3 : Paiement &amp; Licence (1 an)</b><br/>
@@ -1458,30 +1471,42 @@ window.ViewsCore = {
                   </div>
                 </div>
 
+                ${((permissions.can_validate_step1 && isStep1Pending) || (permissions.can_validate_step2 && isStep2Pending) || (permissions.can_confirm_payment && isAwaitPay)) ? `
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#F8FAFC;border:1.5px solid #CBD5E1;border-radius:10px;padding:10px 12px;margin-top:10px;">
+                    <div style="font-weight:800;font-size:0.84rem;color:var(--navy);">
+                      ⚖️ Validation :
+                      <span style="font-weight:600;color:var(--muted);">
+                        ${isStep1Pending ? '1ère validation requise (Président / VP / SG / DTN)' : (isStep2Pending ? '2ème validation nationale requise' : 'Confirmation du paiement')}
+                      </span>
+                    </div>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                      ${permissions.can_validate_step1 && isStep1Pending ? `
+                        <button class="btn btn-success btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'validate-step1', '1ère Validation — Accepter la licence #${a.id} (${esc(a.member_name)})', 'approve')">✓ Accepter</button>
+                        <button class="btn btn-danger btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'validate-step1', '1ère Validation — Refuser la licence #${a.id} (${esc(a.member_name)})', 'reject')">✗ Refuser (indiquer le motif)</button>
+                      ` : ''}
+                      ${permissions.can_validate_step2 && isStep2Pending ? `
+                        <button class="btn btn-success btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'validate-step2', '2ème Validation — Accepter la licence #${a.id} (${esc(a.member_name)})', 'approve')">✓ Accepter</button>
+                        <button class="btn btn-danger btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'validate-step2', '2ème Validation — Refuser la licence #${a.id} (${esc(a.member_name)})', 'reject')">✗ Refuser (indiquer le motif)</button>
+                      ` : ''}
+                      ${permissions.can_confirm_payment && isAwaitPay ? `
+                        <button class="btn btn-success btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'confirm-payment', 'Confirmer Paiement & Émettre la Licence Officielle', 'approve')">✓ Confirmer Paiement &amp; Émettre Licence</button>
+                        <button class="btn btn-danger btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'confirm-payment', 'Paiement non reçu / Refuser (${esc(a.member_name)})', 'reject')">✗ Refuser (motif)</button>
+                      ` : ''}
+                    </div>
+                  </div>
+                ` : ''}
+
                 <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
                   ${a.pdf_url ? `<a class="btn btn-success btn-sm" href="${API.downloadUrl(a.pdf_url)}" target="_blank">📄 Télécharger Licence PDF + QR</a>` : ''}
                   ${a.license_number ? `<a class="btn btn-outline btn-sm" href="#/verify/${encodeURIComponent(a.license_number)}">🔍 Vérifier QR</a>` : ''}
                   ${a.has_id_scan && ['president','vice_president','secretaire_general','secretaire_general_adjoint','directeur_technique','directeur_technique_adjoint'].includes(user.role)
                     ? `<a class="btn btn-outline btn-sm" href="${API.downloadUrl('/api/members/' + a.profile_id + '/id-document')}" target="_blank">🪪 Voir pièce ID chiffrée</a>` : ''}
 
-                  ${permissions.can_validate_step1 && isStep1Pending ? `
-                    <button class="btn btn-success btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'validate-step1', 'Étape 1 — Valider la licence #${a.id} (${esc(a.member_name)})', 'approve')">✓ Valider la Licence (Étape 1)</button>
-                    <button class="btn btn-danger btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'validate-step1', 'Étape 1 — Refuser la licence #${a.id} (${esc(a.member_name)})', 'reject')">✗ Refuser (avec motif)</button>
-                  ` : ''}
-
                   ${permissions.can_invalidate_licenses && a.status === 'approved'
                     ? `<button class="btn btn-danger btn-sm" onclick="ViewsCore.invalidateLicense(${a.id})">✗ Invalider / Révoquer Licence</button>` : ''}
 
-                  ${permissions.can_validate_step2 && isStep2Pending ? `
-                    <button class="btn btn-success btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'validate-step2', 'Étape 2 — Valider la licence #${a.id} (${esc(a.member_name)})', 'approve')">✓ Valider la Licence (Étape 2)</button>
-                    <button class="btn btn-danger btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'validate-step2', 'Étape 2 — Refuser la licence #${a.id} (${esc(a.member_name)})', 'reject')">✗ Refuser (avec motif)</button>
-                  ` : ''}
-
                   ${isAwaitPay && a.profile_id === profile.id
                     ? `<button class="btn btn-primary btn-sm" onclick="ViewsCore.openPaymentInstructionsModal()">🏦 Instructions Paiement (${a.license_fee_usd || 35}$)</button>` : ''}
-
-                  ${permissions.can_confirm_payment && isAwaitPay
-                    ? `<button class="btn btn-success btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'confirm-payment', 'Confirmer Paiement & Émettre la Licence Officielle')">✓ Confirmer Paiement &amp; Émettre Licence</button>` : ''}
 
                   ${a.step1_direct_link && isStep1Pending
                     ? `<a class="btn btn-outline btn-sm" href="${esc(a.step1_direct_link)}">🔗 Lien direct Étape 1</a>` : ''}
@@ -1614,18 +1639,18 @@ window.ViewsCore = {
       </div>
       <form id="val-dec-form">
         <div class="form-group">
-          <label class="form-label">Décision *</label>
+          <label class="form-label">Décision de validation *</label>
           <select class="form-control" name="decision" id="val-dec-sel">
-            <option value="approve" ${!isRejectInit ? 'selected' : ''}>✓ Valider / Accepter</option>
-            <option value="reject" ${isRejectInit ? 'selected' : ''}>✗ Refuser (notifier le demandeur avec le motif)</option>
+            <option value="approve" ${!isRejectInit ? 'selected' : ''}>✓ Accepter / Valider la demande</option>
+            <option value="reject" ${isRejectInit ? 'selected' : ''}>✗ Refuser la demande (indiquer pourquoi)</option>
           </select>
         </div>
         <div class="form-group">
-          <label class="form-label" id="val-comment-lbl">${isRejectInit ? 'Raison / Motif du refus * (obligatoire — envoyé au demandeur par Email/WhatsApp)' : 'Commentaire / Observation (optionnel, horodaté dans l\'audit)'}</label>
+          <label class="form-label" id="val-comment-lbl">${isRejectInit ? 'Pourquoi la demande est-elle refusée ? * (obligatoire — envoyé au demandeur par Email/WhatsApp)' : 'Observation / Commentaire (optionnel, horodaté dans l\'audit)'}</label>
           <textarea class="form-control" name="comment" id="val-comment-in" ${isRejectInit ? 'required' : ''} placeholder="${isRejectInit ? 'Expliquez clairement la raison du refus pour aviser le demandeur...' : 'Observation technique ou administrative...'}"></textarea>
         </div>
         <button class="btn ${isRejectInit ? 'btn-danger' : 'btn-success'} btn-block" id="val-dec-submit" type="submit">
-          ${isRejectInit ? '✗ Confirmer le refus &amp; Aviser le demandeur' : '✓ Confirmer la validation'}
+          ${isRejectInit ? '✗ Confirmer le refus &amp; Aviser le demandeur' : '✓ Accepter &amp; Valider'}
         </button>
       </form>
     `);
@@ -1857,7 +1882,7 @@ window.ViewsCore = {
     const titleLabel = isOfficial ? '🪪 CARTE DE SERVICE OFFICIELLE' : '🏅 LICENCE FÉDÉRALE ATHLÈTE';
     const subtitleLabel = isOfficial ? 'Administration • Staff • Direction FECODAS' : 'Athlète / Danseur • FECODAS — Affiliée WDSF';
     const codeLabel = isOfficial ? 'Matricule de Service' : 'N° Licence FECODAS';
-    const barHeading = card.horizontal_bar_text || (isOfficial ? 'EN COURS' : 'DEMANDE EN COURS');
+    const barHeading = card.oblique_bar_text || (isOfficial ? 'EN COURS' : 'DEMANDE EN COURS');
     const barSub = isOfficial ? 'Carte de Service en attente de validation hiérarchique' : 'Paiement des frais de licence en attente';
     const cardBgStyle = isOfficial
       ? 'background:linear-gradient(135deg,#061742 0%,#0A2463 60%,#1E293B 100%);border:2.5px solid #E8A317;'
@@ -1869,7 +1894,7 @@ window.ViewsCore = {
         <div class="alert alert-danger" style="max-width:460px;margin:0 auto 14px;">
           <b>🔒 ${isPaymentLocked ? 'Licence Athlète hachurée — Demande en cours (Paiement requis)' : 'Carte de Service hachurée — En cours de validation'}</b><br/>
           ${isPaymentLocked
-            ? 'Tant que les frais ne sont pas réglés, votre Licence reste hachurée (<b>DEMANDE EN COURS</b>). Après confirmation du paiement, vous la recevrez automatiquement via le moyen de contact fourni lors de votre inscription.'
+            ? 'Tant que les frais ne sont pas réglés, votre Licence reste hachurée avec barre oblique (<b>DEMANDE EN COURS</b>). Après confirmation du paiement, vous la recevrez automatiquement via le moyen de contact fourni lors de votre inscription.'
             : `<b>Statut actuel :</b> ${esc(stageLabel)}.<br/>Votre <b>Carte de Service</b> (Administration / Staff / Direction) doit être validée par la hiérarchie (<b>Président, Vice-Président, SG ou DTN</b>).`}
         </div>
       ` : ''}
@@ -1878,7 +1903,7 @@ window.ViewsCore = {
         <div class="license-visual" id="mobile-wallet-card" style="padding:20px;box-shadow:var(--shadow-lg);position:relative;overflow:hidden;${cardBgStyle}">
           ${!canDownload ? `
             <div style="position:absolute;inset:0;background:repeating-linear-gradient(-45deg,rgba(255,255,255,0.07) 0px,rgba(255,255,255,0.07) 9px,rgba(153,27,27,0.24) 9px,rgba(153,27,27,0.24) 18px);z-index:11;pointer-events:none;"></div>
-            <div style="position:absolute;top:50%;left:0;right:0;transform:translateY(-50%);padding:13px 14px;background:linear-gradient(90deg,rgba(153,27,27,0.97),rgba(214,40,57,0.98),rgba(153,27,27,0.97));border-top:3px solid #FDE68A;border-bottom:3px solid #FDE68A;text-align:center;z-index:13;box-shadow:0 6px 26px rgba(0,0,0,0.6);pointer-events:none;">
+            <div style="position:absolute;top:50%;left:-24%;right:-24%;transform:translateY(-50%) rotate(-22deg);padding:12px 14px;background:linear-gradient(90deg,rgba(153,27,27,0.97),rgba(214,40,57,0.98),rgba(153,27,27,0.97));border-top:3px solid #FDE68A;border-bottom:3px solid #FDE68A;text-align:center;z-index:13;box-shadow:0 6px 26px rgba(0,0,0,0.6);pointer-events:none;">
               <div style="color:#FFFFFF;font-weight:900;font-size:1.1rem;letter-spacing:3px;text-transform:uppercase;">${esc(barHeading)}</div>
               <div style="color:#FDE68A;font-weight:700;font-size:0.7rem;margin-top:3px;">${esc(barSub)}</div>
             </div>

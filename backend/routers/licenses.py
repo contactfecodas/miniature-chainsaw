@@ -34,6 +34,7 @@ from backend.security import (
 )
 from backend.seed import get_setting
 from backend.services.notifications import (
+    notify_all_license_validators,
     notify_member,
     send_email_notification,
     send_whatsapp_notification,
@@ -122,21 +123,24 @@ def _notify_step2_authorities(db: Session, app: LicenseApplication, profile: Mem
     club_name = profile.club.name if profile.club else "FECODAS Direct"
     scope = _license_scope_label(app)
     nick = f" « {profile.athlete_nickname} »" if profile.athlete_nickname else ""
-    subject = f"[FECODAS] Étape 2 requise (Président / VP / SG) — Licence {scope} #{app.id}"
+    subject = f"[FECODAS] Étape 2 requise (Président / VP / SG / DTN) — Licence {scope} #{app.id}"
     body = (
-        f"La demande de licence #{app.id} ({scope}) a passé la 1ère validation (DT / DT Adjoint / Coach National) et attend la 2ème validation (Président, Vice-Président ou SG) :\n"
+        f"La demande de licence #{app.id} ({scope}) a passé la 1ère validation et attend la 2ème validation (Président, Vice-Président, SG ou DTN) :\n"
         f"- Athlète / Danseur : {profile.first_name} {profile.last_name}{nick}\n"
         f"- Club : {club_name} • Discipline(s) : {discs}\n"
         f"- Avis Étape 1 : {app.dt_comment or 'Validé'}\n\n"
         f"Lien sécurisé pour confirmer l'Étape 2 et inviter le danseur au paiement :\n{direct_url}"
     )
-    for lbl, mail, phone in [
-        ("Président FECODAS", pres_email, pres_phone),
-        ("Vice-Président FECODAS", vp_email, vp_phone),
-        ("Secrétaire Général FECODAS", sg_email, sg_phone),
-    ]:
-        send_email_notification(db, mail, subject, body, recipient_name=lbl, action_url=direct_url, related_entity=f"license:{app.id}")
-        send_whatsapp_notification(db, phone, body, recipient_name=lbl, subject=subject, action_url=direct_url, related_entity=f"license:{app.id}")
+    notify_all_license_validators(
+        db,
+        subject=subject,
+        body=body,
+        related_entity=f"license:{app.id}",
+        action_url=direct_url,
+        league_name=profile.league_name,
+        exclude_user_id=profile.user_id,
+        step2_only=True,
+    )
 
 
 def _send_payment_request_to_athlete(db: Session, app: LicenseApplication, profile: MemberProfile):
@@ -362,6 +366,54 @@ def _execute_step2(db: Session, app: LicenseApplication, decision: str, comment:
     ))
 
 
+def ensure_pending_license_applications_for_athletes(db: Session) -> int:
+    """
+    Guarantees that EVERY active registered Athlete / Dancer whose license_status is still 'none'
+    and who has no LicenseApplication for the current season immediately appears in the
+    Validation Queue as 'pending_step1' (so validators never see an empty queue when athletes have registered).
+    """
+    current_year = datetime.now().year
+    dancers = (
+        db.query(MemberProfile)
+        .join(User, MemberProfile.user_id == User.id)
+        .options(joinedload(MemberProfile.user), joinedload(MemberProfile.disciplines), joinedload(MemberProfile.club))
+        .filter(
+            User.is_active == True,
+            User.role == "danseur",
+            MemberProfile.profile_category == "danseur",
+            MemberProfile.license_status == "none",
+        )
+        .all()
+    )
+    created = 0
+    for prof in dancers:
+        has_any = (
+            db.query(LicenseApplication.id)
+            .filter(
+                LicenseApplication.profile_id == prof.id,
+                LicenseApplication.season_year == current_year,
+            )
+            .first()
+        )
+        if has_any:
+            continue
+        app = LicenseApplication(
+            profile_id=prof.id,
+            season_year=current_year,
+            request_national_license=True if prof.request_national_license is None else bool(prof.request_national_license),
+            request_international_license=bool(prof.request_international_license),
+            response_channel=prof.notification_channel or "both",
+            status="pending_step1",
+            applicant_note="Demande créée automatiquement à l'inscription athlète.",
+        )
+        prof.license_status = "pending_step1"
+        db.add(app)
+        created += 1
+    if created:
+        db.commit()
+    return created
+
+
 @router.post("/apply")
 def submit_license_application(
     payload: LicenseSubmitRequest,
@@ -391,32 +443,50 @@ def submit_license_application(
         raise HTTPException(status_code=400, detail="Au moins un email ou un numéro de téléphone est obligatoire.")
 
     season = payload.season_year or datetime.now().year
-    existing = (
+    existing_locked = (
         db.query(LicenseApplication)
         .filter(
             LicenseApplication.profile_id == profile.id,
             LicenseApplication.season_year == season,
-            LicenseApplication.status.in_(["pending_step1", "pending_step2", "awaiting_payment", "pending_coach", "pending_dt", "pending_sg", "pending_president", "approved"]),
+            LicenseApplication.status.in_(["pending_step2", "awaiting_payment", "pending_sg", "pending_president", "approved"]),
         )
         .first()
     )
-    if existing:
-        raise HTTPException(status_code=409, detail=f"Une demande ou licence existe déjà pour la saison {season} (statut : {existing.status}).")
+    if existing_locked:
+        raise HTTPException(status_code=409, detail=f"Une demande ou licence est déjà en cours/active pour la saison {season} (statut : {existing_locked.status}).")
 
-    app = LicenseApplication(
-        profile_id=profile.id,
-        season_year=season,
-        request_national_license=payload.request_national_license,
-        request_international_license=payload.request_international_license,
-        response_channel=payload.response_channel,
-        status="pending_step1",
-        applicant_note=payload.applicant_note,
+    existing_step1 = (
+        db.query(LicenseApplication)
+        .filter(
+            LicenseApplication.profile_id == profile.id,
+            LicenseApplication.season_year == season,
+            LicenseApplication.status.in_(["pending_step1", "pending_coach", "pending_dt"]),
+        )
+        .first()
     )
+    if existing_step1:
+        app = existing_step1
+        app.request_national_license = payload.request_national_license
+        app.request_international_license = payload.request_international_license
+        app.response_channel = payload.response_channel
+        if payload.applicant_note:
+            app.applicant_note = payload.applicant_note
+        app.status = "pending_step1"
+    else:
+        app = LicenseApplication(
+            profile_id=profile.id,
+            season_year=season,
+            request_national_license=payload.request_national_license,
+            request_international_license=payload.request_international_license,
+            response_channel=payload.response_channel,
+            status="pending_step1",
+            applicant_note=payload.applicant_note,
+        )
+        db.add(app)
     profile.request_national_license = payload.request_national_license
     profile.request_international_license = payload.request_international_license
     profile.notification_channel = payload.response_channel
     profile.license_status = "pending_step1"
-    db.add(app)
     db.flush()
 
     discs = ", ".join(d.name for d in (profile.disciplines or [])) or "Non spécifié"
@@ -439,75 +509,30 @@ def submit_license_application(
         related_entity=f"license:{app.id}",
     )
 
-    # 2. Immediate alert to DT, Coach National, SG, Vice-President & President (Email + WhatsApp)
+    # 2. Immediate deduplicated alert to ALL active License Validators (DTN, Coach National, Président de Ligue, SG, Vice-Président, Président, Admins & delegated validators)!
     dt_email = get_setting(db, "technical_director_email", settings.TECHNICAL_DIRECTOR_EMAIL)
-    dt_phone = get_setting(db, "technical_director_phone", settings.TECHNICAL_DIRECTOR_PHONE)
-    coach_email = get_setting(db, "coach_email", "coach.national@fecodas.cd")
-    coach_phone = get_setting(db, "coach_phone", "+243810000005")
-    sg_email = get_setting(db, "sg_email", settings.SG_EMAIL)
-    sg_phone = get_setting(db, "sg_phone", settings.SG_PHONE)
-    vp_email = get_setting(db, "vice_president_email", settings.VICE_PRESIDENT_EMAIL)
-    vp_phone = get_setting(db, "vice_president_phone", settings.VICE_PRESIDENT_PHONE)
-    pres_email = get_setting(db, "president_email", settings.PRESIDENT_EMAIL)
-    pres_phone = get_setting(db, "president_phone", settings.PRESIDENT_PHONE)
-
     step1_token = create_validation_token(app.id, "step1", dt_email)
     app.dt_action_token = step1_token
     step1_direct_url = f"{settings.APP_BASE_URL}/#/direct-validate/{step1_token}"
 
-    notified_officials: List[str] = []
-
-    step1_subject = f"[FECODAS] Nouvelle demande de licence #{app.id} — Étape 1 (DT / DT Adjoint / Coach National)"
+    step1_subject = f"[FECODAS] Nouvelle demande de Licence #{app.id} — {profile.first_name} {profile.last_name} ({scope})"
     step1_body = (
-        f"Un danseur / athlète vient de soumettre une demande de licence {season} ({scope}) :\n"
+        f"Alerte Validateur : un athlète / danseur vient de soumettre une demande de Licence {season} ({scope}) :\n"
         f"- Athlète : {profile.first_name} {profile.last_name}{nick}\n"
-        f"- Club : {club_name} • Discipline(s) : {discs} • Niveau : {profile.level or '—'}\n\n"
-        f"Étape 1 requise — Validez en tant que DT / DT Adjoint / Coach National via ce lien sécurisé :\n{step1_direct_url}"
+        f"- Ligue : {profile.league_name or 'Kinshasa / Nationale'} • Club : {club_name}\n"
+        f"- Discipline(s) : {discs} • Niveau : {profile.level or '—'}\n\n"
+        f"Connectez-vous au portail FECODAS ou utilisez ce lien sécurisé pour valider ou refuser :\n{step1_direct_url}"
     )
-    for lbl, mail, phone in [
-        ("Directeur Technique", dt_email, dt_phone),
-        ("Coach National", coach_email, coach_phone),
-    ]:
-        send_email_notification(db, mail, step1_subject, step1_body, recipient_name=f"{lbl} FECODAS", action_url=step1_direct_url, related_entity=f"license:{app.id}")
-        send_whatsapp_notification(db, phone, step1_body, recipient_name=f"{lbl} FECODAS", subject=step1_subject, action_url=step1_direct_url, related_entity=f"license:{app.id}")
-        notified_officials.append(f"{lbl} (Étape 1)")
-
-    # If the applicant belongs to a Provincial League (e.g. Ligue de Lubumbashi, Ligue de Kinshasa...), also notify its approved Président de la Ligue for Step 1!
-    if profile.league_name:
-        league_presidents = (
-            db.query(User)
-            .join(MemberProfile, User.id == MemberProfile.user_id)
-            .filter(
-                User.role == "president_ligue",
-                User.validator_approved == True,
-                User.is_active == True,
-                MemberProfile.league_name == profile.league_name,
-            )
-            .all()
-        )
-        for lp in league_presidents:
-            lp_name = _actor_label(lp)
-            if lp.email:
-                send_email_notification(db, lp.email, step1_subject, step1_body, recipient_name=f"Président {profile.league_name} ({lp_name})", action_url=step1_direct_url, related_entity=f"license:{app.id}")
-            if lp.phone:
-                send_whatsapp_notification(db, lp.phone, step1_body, recipient_name=f"Président {profile.league_name} ({lp_name})", subject=step1_subject, action_url=step1_direct_url, related_entity=f"license:{app.id}")
-            notified_officials.append(f"Président {profile.league_name} (Étape 1)")
-
-    alert_subject = f"[FECODAS] Nouvelle demande de licence #{app.id} — {profile.first_name} {profile.last_name}"
-    alert_body = (
-        f"Information Direction : un athlète vient de soumettre une demande de licence {scope} {season} (Dossier #{app.id}).\n"
-        f"- Athlète : {profile.first_name} {profile.last_name}{nick}\n"
-        f"- Club : {club_name} • Discipline(s) : {discs}\n"
-        f"- Statut : Étape 1 en attente (DT / DT Adjoint / Coach National), puis Étape 2 (Président / VP / SG), puis Paiement."
+    notified_officials = notify_all_license_validators(
+        db,
+        subject=step1_subject,
+        body=step1_body,
+        related_entity=f"license:{app.id}",
+        action_url=step1_direct_url,
+        league_name=profile.league_name,
+        exclude_user_id=user.id,
+        step2_only=False,
     )
-    for lbl, mail, phone in [
-        ("Secrétaire Général", sg_email, sg_phone),
-        ("Vice-Président", vp_email, vp_phone),
-        ("Président", pres_email, pres_phone),
-    ]:
-        send_email_notification(db, mail, alert_subject, alert_body, recipient_name=f"{lbl} FECODAS", related_entity=f"license:{app.id}")
-        send_whatsapp_notification(db, phone, alert_body, recipient_name=f"{lbl} FECODAS", subject=alert_subject, related_entity=f"license:{app.id}")
-        notified_officials.append(lbl)
 
     db.add(AuditLog(
         actor_user_id=user.id,
@@ -535,13 +560,18 @@ def list_license_applications(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    # Ensure EVERY registered athlete without an application yet (e.g. existing DB dancers) appears in the validation queue!
+    ensure_pending_license_applications_for_athletes(db)
+
     query = db.query(LicenseApplication).options(
         joinedload(LicenseApplication.profile).joinedload(MemberProfile.disciplines),
         joinedload(LicenseApplication.profile).joinedload(MemberProfile.club),
         joinedload(LicenseApplication.profile).joinedload(MemberProfile.user),
     )
 
-    if user.role == "danseur" and not user.can_validate_licenses:
+    if getattr(user, "is_admin", False) or user.role in ("president", "vice_president"):
+        pass  # Full federation-wide validation queue
+    elif user.role == "danseur" and not user.can_validate_licenses:
         query = query.join(MemberProfile).filter(MemberProfile.user_id == user.id)
     elif user.role == "danseur" and user.can_validate_licenses:
         my_league = user.profile.league_name if user.profile else None
@@ -603,16 +633,21 @@ def validate_step1(
 ):
     """
     Step 1 validation:
-    - En Province : par le Président de la Ligue (doté du droit can_validate_licenses par Président/VP)
-    - À Kinshasa : par le Directeur Technique (doté du droit can_validate_licenses par Président/VP)
-    - Ou par le Président / Vice-Président / membre expressément habilité par le Président/VP.
+    - Président, Vice-Président, Secrétaire Général (SG), Directeur Technique (DTN) et Admins
+    - En Province : Président de la Ligue (doté du droit can_validate_licenses)
+    - Ou tout membre expressément habilité par le Président/VP.
     """
     require_write_access(user)
-    is_top = user.role in ("president", "vice_president")
-    if not is_top and not bool(user.can_validate_licenses):
+    is_top = (
+        bool(getattr(user, "is_admin", False))
+        or user.role in ("president", "vice_president")
+        or (user.role == "secretaire_general" and bool(user.validator_approved))
+    )
+    is_approved_dt = (user.role == "directeur_technique" and bool(user.validator_approved) and bool(user.can_validate_licenses))
+    if not is_top and not is_approved_dt and not bool(user.can_validate_licenses):
         raise HTTPException(
             status_code=403,
-            detail="Droit refusé : le Président ou le Vice-Président doit vous attribuer le droit de validation des licences.",
+            detail="Droit refusé : la 1ère validation des licences est réservée au Président, Vice-Président, Secrétaire Général (SG), Directeur Technique (DTN) ou aux validateurs habilités.",
         )
 
     app = (
@@ -1408,8 +1443,8 @@ def get_my_mobile_card(user: User = Depends(get_current_user), db: Session = Dep
         "card_workflow_type": wf_type,
         "card_validation_stage_label": stage_label,
         "hatched_card": not can_download,
-        "horizontal_bar_text": None if can_download else ("DEMANDE EN COURS" if is_athlete else "EN COURS"),
-        "oblique_watermark": is_athlete and (not can_download),
+        "oblique_bar_text": None if can_download else ("DEMANDE EN COURS" if is_athlete else "EN COURS"),
+        "oblique_watermark": not can_download,
         "card_code": card_code if can_download else ("DEMANDE EN COURS" if is_athlete else "EN COURS"),
         "license_number": (profile.license_number if can_download else None) if is_athlete else None,
         "official_matricule": (profile.official_matricule if can_download else None) if is_service_card else None,

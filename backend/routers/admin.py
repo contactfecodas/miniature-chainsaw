@@ -28,9 +28,11 @@ router = APIRouter(prefix="/api/admin", tags=["Administration & Audit"])
 
 @router.get("/dashboard-stats")
 def dashboard_stats(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    from backend.routers.licenses import ensure_pending_license_applications_for_athletes
+    ensure_pending_license_applications_for_athletes(db)
     upcoming_events = db.query(Event).filter(Event.start_date >= datetime.utcnow()).count()
-    # Dancers ONLY see their own personal counters (never federation-wide member dossiers)
-    if user.role == "danseur":
+    # Dancers (without delegated validation rights) ONLY see their own personal counters
+    if user.role == "danseur" and not (user.can_validate_licenses or user.can_validate_member_cards or getattr(user, "is_admin", False)):
         my_pid = user.profile.id if user.profile else -1
         my_apps = db.query(LicenseApplication).filter(LicenseApplication.profile_id == my_pid).count()
         my_active = 1 if (user.profile and user.profile.license_status == "approved") else 0
@@ -51,6 +53,14 @@ def dashboard_stats(user: User = Depends(get_current_user), db: Session = Depend
     pending_step2 = db.query(LicenseApplication).filter(LicenseApplication.status.in_(["pending_step2", "pending_sg", "pending_president"])).count()
     awaiting_payment = db.query(LicenseApplication).filter(LicenseApplication.status == "awaiting_payment").count()
     pending_accounts = db.query(User).filter(User.account_status == "pending_approval").count()
+    pending_service_cards = (
+        db.query(MemberProfile)
+        .filter(
+            MemberProfile.profile_category != "danseur",
+            MemberProfile.card_validation_status.in_(["pending_card_step1", "pending_card_step2", "pending_presidency", "pending_admin_systeme"]),
+        )
+        .count()
+    )
 
     confirmed_rev = sum(p.amount for p in db.query(Payment).filter(Payment.status == "confirmed").all())
     total_exp = sum(e.amount for e in db.query(Expense).all())
@@ -64,6 +74,7 @@ def dashboard_stats(user: User = Depends(get_current_user), db: Session = Depend
             "medical": total_medical,
             "direction": total_direction,
             "pending_official_accounts": pending_accounts,
+            "pending_service_cards": pending_service_cards,
         },
         "licenses": {
             "active": active_licenses,

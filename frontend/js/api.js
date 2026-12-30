@@ -205,3 +205,46 @@ function statusBadge(st) {
   const pair = map[st] || ['badge-gray', st || '—'];
   return `<span class="badge ${pair[0]}">${esc(pair[1])}</span>`;
 }
+
+// Universal show/hide password eye button attached automatically to every password input
+const _EYE_OPEN_SVG = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+const _EYE_OFF_SVG = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+
+function enhancePasswordInputs(root = document) {
+  const inputs = root.querySelectorAll ? root.querySelectorAll('input[type="password"]:not([data-pw-enhanced])') : [];
+  inputs.forEach((inp) => {
+    inp.dataset.pwEnhanced = '1';
+    const wrap = document.createElement('div');
+    wrap.className = 'pw-field-wrap';
+    if (inp.style.marginTop) {
+      wrap.style.marginTop = inp.style.marginTop;
+      inp.style.marginTop = '';
+    }
+    inp.parentNode.insertBefore(wrap, inp);
+    wrap.appendChild(inp);
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'pw-toggle-btn';
+    btn.setAttribute('aria-label', 'Afficher le mot de passe');
+    btn.setAttribute('title', 'Afficher le mot de passe');
+    btn.innerHTML = _EYE_OPEN_SVG;
+    btn.onclick = () => {
+      const showing = inp.type === 'text';
+      inp.type = showing ? 'password' : 'text';
+      btn.innerHTML = showing ? _EYE_OPEN_SVG : _EYE_OFF_SVG;
+      const lbl = showing ? 'Afficher le mot de passe' : 'Masquer le mot de passe';
+      btn.setAttribute('aria-label', lbl);
+      btn.setAttribute('title', lbl);
+      inp.focus();
+    };
+    wrap.appendChild(btn);
+  });
+}
+window.enhancePasswordInputs = enhancePasswordInputs;
+
+document.addEventListener('DOMContentLoaded', () => {
+  enhancePasswordInputs(document);
+  const obs = new MutationObserver(() => enhancePasswordInputs(document));
+  obs.observe(document.body, { childList: true, subtree: true });
+});

@@ -275,7 +275,7 @@ def list_notification_outbox(
             if prof and prof.user and prof.card_validation_status not in ("approved", "rejected", "revoked", "none"):
                 m_name = f"{prof.first_name} {prof.last_name}".strip()
                 c_st = prof.card_validation_status
-                if c_st == "pending_card_step1" and (is_sg_level or is_dtn or is_league_pres or is_top):
+                if c_st == "pending_card_step1" and (is_sg_level or is_dtn or is_league_pres or is_top or can_val_cards):
                     action_ctx = {
                         "type": "member_card_step1",
                         "target_id": prof.id,
@@ -284,7 +284,7 @@ def list_notification_outbox(
                         "member_name": m_name,
                         "label": "Carte de Service — 1ère Validation",
                     }
-                elif c_st in ("pending_card_step2", "pending_presidency") and (is_top or is_sg_level):
+                elif c_st in ("pending_card_step2", "pending_presidency") and (is_top or is_sg_level or can_val_cards):
                     action_ctx = {
                         "type": "member_card_step2",
                         "target_id": prof.id,
