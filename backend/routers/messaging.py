@@ -181,8 +181,8 @@ def list_notification_outbox(
     can_val_step2 = is_write and (is_top or (user.role in ("secretaire_general", "directeur_technique") and bool(user.validator_approved)))
     can_val_cards = is_write and (is_top or bool(user.can_validate_member_cards) or (user.role in ("secretaire_general", "directeur_technique") and bool(user.validator_approved)))
 
-    # Preload related license applications, accounts & member cards referenced in outbox so validators get direct Valider/Refuser buttons
-    lic_ids, acc_ids, card_pids = set(), set(), set()
+    # Preload related license applications, accounts, service cards & event registrations referenced in outbox
+    lic_ids, acc_ids, card_pids, ev_reg_ids = set(), set(), set(), set()
     for lg in logs:
         rel = lg.related_entity or ""
         if rel.startswith("license:") and rel.split(":", 1)[1].isdigit():
@@ -191,6 +191,8 @@ def list_notification_outbox(
             acc_ids.add(int(rel.split(":", 1)[1]))
         elif rel.startswith("member_card:") and rel.split(":", 1)[1].isdigit():
             card_pids.add(int(rel.split(":", 1)[1]))
+        elif rel.startswith("event_reg:") and rel.split(":", 1)[1].isdigit():
+            ev_reg_ids.add(int(rel.split(":", 1)[1]))
 
     lic_map = {}
     if lic_ids:
@@ -222,9 +224,25 @@ def list_notification_outbox(
         ):
             card_map[p.id] = p
 
+    ev_reg_map = {}
+    if ev_reg_ids:
+        for r in (
+            db.query(EventRegistration)
+            .options(joinedload(EventRegistration.profile), joinedload(EventRegistration.event))
+            .filter(EventRegistration.id.in_(ev_reg_ids))
+            .all()
+        ):
+            ev_reg_map[r.id] = r
+
     is_sg_level = user.role in ("secretaire_general", "secretaire_general_adjoint")
+    is_dtn = user.role == "directeur_technique" and bool(user.validator_approved)
     is_league_pres = user.role == "president_ligue"
     is_sys_admin = user.role == "admin_systeme"
+    can_val_event_reg = is_write and (
+        bool(getattr(user, "is_admin", False))
+        or user.role in ("president", "vice_president")
+        or (user.role in ("secretaire_general", "directeur_technique") and bool(user.validator_approved))
+    )
 
     result = []
     for lg in logs:
@@ -257,14 +275,14 @@ def list_notification_outbox(
             if prof and prof.user and prof.card_validation_status not in ("approved", "rejected", "revoked", "none"):
                 m_name = f"{prof.first_name} {prof.last_name}".strip()
                 c_st = prof.card_validation_status
-                if c_st == "pending_card_step1" and (is_sg_level or is_league_pres or is_top):
+                if c_st == "pending_card_step1" and (is_sg_level or is_dtn or is_league_pres or is_top):
                     action_ctx = {
                         "type": "member_card_step1",
                         "target_id": prof.id,
                         "profile_id": prof.id,
                         "status": c_st,
                         "member_name": m_name,
-                        "label": "Carte de Membre — 1ère Validation",
+                        "label": "Carte de Service — 1ère Validation",
                     }
                 elif c_st in ("pending_card_step2", "pending_presidency") and (is_top or is_sg_level):
                     action_ctx = {
@@ -273,7 +291,7 @@ def list_notification_outbox(
                         "profile_id": prof.id,
                         "status": c_st,
                         "member_name": m_name,
-                        "label": "Carte de Membre — 2ème Validation / Présidence",
+                        "label": "Carte de Service — 2ème Validation / Présidence",
                     }
                 elif c_st == "pending_admin_systeme" and is_sys_admin:
                     action_ctx = {
@@ -282,21 +300,21 @@ def list_notification_outbox(
                         "profile_id": prof.id,
                         "status": c_st,
                         "member_name": m_name,
-                        "label": "Validation Admin Système (Carte Présidence)",
+                        "label": "Validation Admin Système (Carte de Service Présidence)",
                     }
         elif rel.startswith("account:") and rel.split(":", 1)[1].isdigit():
             target_u = acc_map.get(int(rel.split(":", 1)[1]))
-            if target_u and target_u.account_status == "pending_approval" and (is_top or is_sg_level or is_league_pres or can_val_cards):
+            if target_u and target_u.account_status == "pending_approval" and (is_top or is_sg_level or is_dtn or is_league_pres or can_val_cards):
                 m_name = f"{target_u.profile.first_name} {target_u.profile.last_name}".strip() if target_u.profile else (target_u.email or target_u.phone)
                 c_st = target_u.profile.card_validation_status if target_u.profile else "pending_presidency"
-                if c_st == "pending_card_step1" and (is_sg_level or is_league_pres) and not is_top:
+                if c_st == "pending_card_step1" and (is_sg_level or is_dtn or is_league_pres) and not is_top:
                     action_ctx = {
                         "type": "member_card_step1",
                         "target_id": target_u.profile.id,
                         "profile_id": target_u.profile.id,
                         "status": c_st,
                         "member_name": m_name,
-                        "label": "Carte de Membre — 1ère Validation",
+                        "label": "Carte de Service — 1ère Validation",
                     }
                 elif is_top or is_sys_admin:
                     action_ctx = {
@@ -306,8 +324,22 @@ def list_notification_outbox(
                         "requested_role": target_u.requested_role or target_u.role,
                         "status": target_u.account_status,
                         "member_name": m_name,
-                        "label": f"Validation Compte & Carte Membre ({target_u.requested_role or target_u.role})",
+                        "label": f"Validation Compte & Carte de Service ({target_u.requested_role or target_u.role})",
                     }
+        elif rel.startswith("event_reg:") and rel.split(":", 1)[1].isdigit():
+            reg = ev_reg_map.get(int(rel.split(":", 1)[1]))
+            if reg and reg.status == "en_attente" and can_val_event_reg:
+                m_name = f"{reg.profile.first_name} {reg.profile.last_name}".strip() if reg.profile else f"Inscription #{reg.id}"
+                ev_title = reg.event.title if reg.event else "Compétition"
+                action_ctx = {
+                    "type": "event_reg",
+                    "target_id": reg.id,
+                    "event_id": reg.event_id,
+                    "status": reg.status,
+                    "member_name": m_name,
+                    "event_title": ev_title,
+                    "label": f"Validation Compétition — {ev_title}",
+                }
 
         result.append({
             "id": lg.id,

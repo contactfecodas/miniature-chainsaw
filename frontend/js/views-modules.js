@@ -93,8 +93,8 @@ window.ViewsModules = {
                     ? `<div>${statusBadge(ev.my_registration.status)}</div><div style="font-size:0.75rem;color:var(--muted);">${esc(ev.my_registration.discipline_name || '')}</div>`
                     : (permissions.can_write ? `<button class="btn btn-primary btn-sm" onclick="ViewsModules.openRegisterEventModal(${ev.id}, '${esc(ev.title)}', '${esc(fmtDate(ev.start_date))}')">S'inscrire à cette compétition</button>` : '')
                 ) : ''}
-                ${!isPublic && (permissions.can_manage_events || window.AppState.session.user.role === 'entraineur')
-                  ? `<button class="btn btn-outline btn-sm" onclick="ViewsModules.openEventRegistrationsModal(${ev.id}, '${esc(ev.title)}')">Gérer les inscrits (${ev.registrations_count})</button>` : ''}
+                ${!isPublic && permissions.can_validate_competitions
+                  ? `<button class="btn btn-outline btn-sm" onclick="ViewsModules.openEventRegistrationsModal(${ev.id}, '${esc(ev.title)}')">✓ Valider / Gérer les inscrits (${ev.registrations_count})</button>` : ''}
               </div>
             </div>
           </div>
@@ -204,7 +204,7 @@ window.ViewsModules = {
           })
         });
         closeModal();
-        showToast('Inscription confirmée ! Notification envoyée.', 'success');
+        showToast('Demande d\'inscription envoyée ! En attente de validation par le Président, Vice-Président, SG ou DTN.', 'success');
         this.renderEvents(document.getElementById('page-content'));
       } catch (err) {
         showToast(err.message, 'error');
@@ -213,7 +213,7 @@ window.ViewsModules = {
   },
 
   async openEventRegistrationsModal(eventId, title) {
-    const canWrite = window.AppState.session.permissions.can_write;
+    const canValidateComp = !!window.AppState.session.permissions.can_validate_competitions;
     openModal(`<div class="card-title">Chargement des inscrits...</div>`);
     try {
       const regs = await API.request(`/api/events/${eventId}/registrations`);
@@ -221,25 +221,31 @@ window.ViewsModules = {
         <div class="card-header">
           <div>
             <div class="card-title">Participants — ${esc(title)}</div>
-            <div class="card-subtitle">${regs.length} athlète(s) inscrit(s)</div>
+            <div class="card-subtitle">${regs.length} athlète(s) • Validation par Président, Vice-Président, SG ou DTN</div>
           </div>
           <button class="btn btn-outline btn-sm" onclick="closeModal()">✕</button>
         </div>
         ${regs.length === 0 ? '<p class="card-subtitle">Aucun inscrit pour le moment.</p>' : `
           <div class="table-wrap">
             <table class="data-table">
-              <thead><tr><th>Athlète</th><th>Discipline</th><th>Statut</th><th>Action</th></tr></thead>
+              <thead><tr><th>Athlète</th><th>Discipline</th><th>Statut</th><th>Validation Hiérarchique</th></tr></thead>
               <tbody>
                 ${regs.map((r) => `
                   <tr>
                     <td><b>${esc(r.member_name)}</b><br/><span style="font-size:0.74rem;color:var(--muted);">${esc(r.club_name)} • ${esc(r.license_number || 'Sans licence')}</span></td>
                     <td>${esc(r.discipline_name || '—')}<br/><span style="font-size:0.74rem;color:var(--muted);">${esc(r.category_division || '')}</span></td>
                     <td>${statusBadge(r.status)}</td>
-                    <td>
-                      ${canWrite ? `
-                        <select class="form-control" style="padding:5px;font-size:0.78rem;" onchange="ViewsModules.updateRegStatus(${r.id}, this.value, ${eventId}, '${esc(title)}')">
-                          ${['inscrit', 'preselectionne', 'qualifie', 'forfait', 'refuse'].map((s) => `<option value="${s}" ${r.status === s ? 'selected' : ''}>${s}</option>`).join('')}
-                        </select>
+                    <td style="white-space:nowrap;">
+                      ${canValidateComp ? `
+                        <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
+                          ${r.status === 'en_attente' ? `
+                            <button class="btn btn-success btn-sm" onclick="ViewsModules.updateRegStatus(${r.id}, 'inscrit', ${eventId}, '${esc(title)}')">✓ Valider</button>
+                            <button class="btn btn-danger btn-sm" onclick="ViewsModules.refuseEventRegistration(${r.id}, ${eventId}, '${esc(title)}', '${esc(r.member_name)}')">✗ Refuser</button>
+                          ` : ''}
+                          <select class="form-control" style="padding:4px 6px;font-size:0.76rem;width:auto;" onchange="ViewsModules.updateRegStatus(${r.id}, this.value, ${eventId}, '${esc(title)}')">
+                            ${['en_attente', 'inscrit', 'preselectionne', 'qualifie', 'forfait', 'refuse'].map((s) => `<option value="${s}" ${r.status === s ? 'selected' : ''}>${esc(t('status_' + s))}</option>`).join('')}
+                          </select>
+                        </div>
                       ` : '—'}
                     </td>
                   </tr>
@@ -255,14 +261,48 @@ window.ViewsModules = {
     }
   },
 
+  refuseEventRegistration(regId, eventId, title, memberName = '') {
+    openModal(`
+      <div class="card-header">
+        <div class="card-title">✗ Refuser l'inscription compétition${memberName ? ' — ' + esc(memberName) : ''}</div>
+        <button class="btn btn-outline btn-sm" onclick="closeModal()">✕</button>
+      </div>
+      <form id="refuse-ev-reg-form">
+        <div class="form-group">
+          <label class="form-label">Raison du refus * (envoyée à l'athlète)</label>
+          <textarea class="form-control" name="notes" required placeholder="Indiquez le motif du refus (licence non active, catégorie inadaptée...)"></textarea>
+        </div>
+        <button class="btn btn-danger btn-block" type="submit">✗ Confirmer le refus &amp; Aviser l'athlète</button>
+      </form>
+    `);
+    document.getElementById('refuse-ev-reg-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const notes = (new FormData(e.target).get('notes') || '').trim();
+      if (!notes) return showToast('Indiquez la raison du refus.', 'error');
+      try {
+        await API.request(`/api/events/registrations/${regId}/status`, {
+          method: 'PUT',
+          body: JSON.stringify({ status: 'refuse', notes })
+        });
+        closeModal();
+        showToast('Inscription refusée et athlète notifié.', 'success');
+        if (window.AppState.currentRoute === 'messaging') this.renderMessaging(document.getElementById('page-content'));
+        else if (eventId) this.openEventRegistrationsModal(eventId, title);
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    };
+  },
+
   async updateRegStatus(regId, status, eventId, title) {
     try {
       await API.request(`/api/events/registrations/${regId}/status`, {
         method: 'PUT',
         body: JSON.stringify({ status })
       });
-      showToast(`Statut mis à jour : ${status}`, 'success');
-      this.openEventRegistrationsModal(eventId, title);
+      showToast(`Inscription mise à jour : ${t('status_' + status)}`, 'success');
+      if (window.AppState.currentRoute === 'messaging') this.renderMessaging(document.getElementById('page-content'));
+      else if (eventId) this.openEventRegistrationsModal(eventId, title);
     } catch (err) {
       showToast(err.message, 'error');
     }
@@ -1137,17 +1177,20 @@ window.ViewsModules = {
             <div class="table-wrap">
               <table class="data-table">
                 <thead>
-                  <tr><th>Membre</th><th>Catégorie &amp; Club</th><th>Disciplines / Fonction</th><th>Licence / Matricule</th><th>Rôle &amp; Habilitation</th><th>Dossier / Actions</th></tr>
+                  <tr><th>Membre</th><th>Catégorie &amp; Club</th><th>Disciplines / Fonction</th><th>Licence (Athlète) / Carte de Service</th><th>Rôle &amp; Habilitation</th><th>Dossier / Actions</th></tr>
                 </thead>
                 <tbody>
-                  ${members.map((m) => `
+                  ${members.map((m) => {
+                    const isSvcMember = m.profile_category !== 'danseur' || m.role !== 'danseur';
+                    return `
                     <tr>
                       <td>
-                        <b>${esc(m.full_name)}</b> ${m.athlete_nickname ? `<span class="badge badge-gold">« ${esc(m.athlete_nickname)} »</span>` : ''}<br/>
+                        <b>${esc(m.full_name)}</b> ${!isSvcMember && m.athlete_nickname ? `<span class="badge badge-gold">« ${esc(m.athlete_nickname)} »</span>` : ''}<br/>
                         <span style="font-size:0.76rem;color:var(--muted);">${esc(m.residence_city || '—')} • ${esc(m.email || 'Sans email')} • ${esc(m.phone_primary || '—')}</span>
                       </td>
                       <td>
-                        <span class="badge badge-navy">${esc(t('cat_' + m.profile_category))}</span><br/>
+                        <span class="badge ${isSvcMember ? 'badge-navy' : 'badge-blue'}">${isSvcMember ? '🪪 Carte de Service' : '🏅 Licence Athlète'}</span>
+                        <span class="badge badge-gray">${esc(t('cat_' + m.profile_category))}</span><br/>
                         <span style="font-size:0.76rem;color:var(--muted);">
                           ${m.profile_category === 'direction'
                             ? 'Direction Nationale'
@@ -1155,12 +1198,14 @@ window.ViewsModules = {
                         </span>
                       </td>
                       <td>
-                        ${m.disciplines.map((d) => `<span class="badge badge-blue" style="margin:1px;">${esc(d.name)}</span>`).join('') || esc(m.federation_function || m.sub_category || '—')}
+                        ${!isSvcMember
+                          ? (m.disciplines.map((d) => `<span class="badge badge-blue" style="margin:1px;">${esc(d.name)}</span>`).join('') || esc(m.sub_category || 'Athlète'))
+                          : esc(m.federation_function || m.sub_category || t('role_' + m.role))}
                       </td>
                       <td>
-                        ${m.license_number ? `<div style="font-weight:800;font-size:0.8rem;color:var(--navy);">${esc(m.license_number)}</div>` : ''}
-                        ${m.official_matricule ? `<div style="font-weight:800;font-size:0.78rem;color:var(--royal);">Mat: ${esc(m.official_matricule)}</div>` : ''}
-                        ${statusBadge(m.license_status)}
+                        ${isSvcMember
+                          ? `${m.official_matricule ? `<div style="font-weight:800;font-size:0.78rem;color:var(--navy);">🪪 ${esc(m.official_matricule)}</div>` : ''}${statusBadge(m.card_validation_status && m.card_validation_status !== 'none' ? m.card_validation_status : m.license_status)}`
+                          : `${m.license_number ? `<div style="font-weight:800;font-size:0.8rem;color:var(--royal);">🏅 ${esc(m.license_number)}</div>` : ''}${statusBadge(m.license_status)}`}
                       </td>
                       <td>
                         <span class="badge badge-gray">${esc(t('role_' + m.role))}</span>
@@ -1170,27 +1215,27 @@ window.ViewsModules = {
                           ${m.members_file_write ? '✏️ Écriture Fichier' : '🔒 Lecture seule'}
                         </span>
                         ${m.can_validate_licenses ? `<br/><span class="badge badge-blue" style="margin-top:3px;">✓ Valide Licences</span>` : ''}
-                        ${m.can_validate_member_cards ? `<br/><span class="badge badge-green" style="margin-top:3px;">✓ Valide Cartes Membre</span>` : ''}
+                        ${m.can_validate_member_cards ? `<br/><span class="badge badge-green" style="margin-top:3px;">✓ Valide Cartes de Service</span>` : ''}
                       </td>
                       <td style="white-space:nowrap;">
                         <button class="btn btn-primary btn-sm" onclick="ViewsModules.openMemberDossierModal(${m.id})">👁️ Dossier</button>
                         ${permissions.can_edit_members_file && !(user.role === 'secretaire_general' && ['president', 'vice_president'].includes(m.role)) ? `
                           <button class="btn btn-outline btn-sm" onclick="ViewsModules.openEditMemberModal(${m.id})">✏️ Modifier</button>
                         ` : ''}
-                        ${m.card_validation_status === 'pending_card_step1' && ['secretaire_general', 'secretaire_general_adjoint', 'president_ligue'].includes(user.role) ? `
-                          <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardStepDecision(${m.id}, 'card-step1', 'approve', '${esc(m.full_name)}')">✓ Valider Carte (Étape 1)</button>
+                        ${isSvcMember && m.card_validation_status === 'pending_card_step1' && ['secretaire_general', 'secretaire_general_adjoint', 'directeur_technique', 'president_ligue'].includes(user.role) ? `
+                          <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardStepDecision(${m.id}, 'card-step1', 'approve', '${esc(m.full_name)}')">✓ Valider Carte de Service (Étape 1)</button>
                           <button class="btn btn-danger btn-sm" onclick="ViewsModules.memberCardStepDecision(${m.id}, 'card-step1', 'reject', '${esc(m.full_name)}')">✗ Refuser</button>
                         ` : ''}
-                        ${m.card_validation_status === 'pending_card_step2' && ['secretaire_general', 'president', 'vice_president'].includes(user.role) ? `
-                          <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardStepDecision(${m.id}, 'card-step2', 'approve', '${esc(m.full_name)}')">✓ Valider Carte (Étape 2)</button>
+                        ${isSvcMember && m.card_validation_status === 'pending_card_step2' && ['secretaire_general', 'president', 'vice_president'].includes(user.role) ? `
+                          <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardStepDecision(${m.id}, 'card-step2', 'approve', '${esc(m.full_name)}')">✓ Valider Carte de Service (Étape 2)</button>
                           <button class="btn btn-danger btn-sm" onclick="ViewsModules.memberCardStepDecision(${m.id}, 'card-step2', 'reject', '${esc(m.full_name)}')">✗ Refuser</button>
                         ` : ''}
-                        ${permissions.can_validate_member_cards && !['president', 'vice_president'].includes(m.role) && (permissions.is_admin || ['president', 'vice_president', 'secretaire_general', 'directeur_technique', 'admin_systeme'].includes(user.role)) ? `
-                          <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, 'validate', '${esc(m.full_name)}')">✓ Valider Carte</button>
-                          <button class="btn btn-danger btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, '${m.license_status === 'approved' ? 'invalidate' : 'refuse'}', '${esc(m.full_name)}')">✗ ${m.license_status === 'approved' ? 'Invalider' : 'Refuser'} Carte</button>
+                        ${isSvcMember && permissions.can_validate_member_cards && !['president', 'vice_president'].includes(m.role) && (permissions.is_admin || ['president', 'vice_president', 'secretaire_general', 'directeur_technique', 'admin_systeme'].includes(user.role)) ? `
+                          <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, 'validate', '${esc(m.full_name)}')">✓ Valider Carte de Service</button>
+                          <button class="btn btn-danger btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, '${m.card_validation_status === 'approved' ? 'invalidate' : 'refuse'}', '${esc(m.full_name)}')">✗ ${m.card_validation_status === 'approved' ? 'Invalider' : 'Refuser'} Carte de Service</button>
                         ` : ''}
-                        ${permissions.can_validate_presidency_cards && ['president', 'vice_president'].includes(m.role) ? `
-                          <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, 'validate', '${esc(m.full_name)}')">✓ Valider (Admin Système)</button>
+                        ${isSvcMember && permissions.can_validate_presidency_cards && ['president', 'vice_president'].includes(m.role) ? `
+                          <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, 'validate', '${esc(m.full_name)}')">✓ Valider Carte de Service (Admin Système)</button>
                           <button class="btn btn-danger btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, 'invalidate', '${esc(m.full_name)}')">✗ Invalider</button>
                         ` : ''}
                         ${permissions.is_admin ? `
@@ -1217,7 +1262,8 @@ window.ViewsModules = {
                         ` : ''}
                       </td>
                     </tr>
-                  `).join('') || '<tr><td colspan="6" class="card-subtitle">Aucun dossier ne correspond à ce filtre.</td></tr>'}
+                  `;
+                  }).join('') || '<tr><td colspan="6" class="card-subtitle">Aucun dossier ne correspond à ce filtre.</td></tr>'}
                 </tbody>
               </table>
             </div>
@@ -1428,7 +1474,7 @@ window.ViewsModules = {
     const isRefuse = decision === 'refuse';
     openModal(`
       <div class="card-header">
-        <div class="card-title">${isValidate ? '✓ Valider la Carte de Membre' : (isRefuse ? '✗ Refuser la Carte de Membre' : '✗ Invalider la Carte de Membre')}${memberName ? ' — ' + esc(memberName) : ''}</div>
+        <div class="card-title">${isValidate ? '✓ Valider la Carte de Service' : (isRefuse ? '✗ Refuser la Carte de Service' : '✗ Invalider la Carte de Service')}${memberName ? ' — ' + esc(memberName) : ''}</div>
         <button class="btn btn-outline btn-sm" onclick="closeModal()">✕</button>
       </div>
       <form id="card-dec-form">
@@ -1437,7 +1483,7 @@ window.ViewsModules = {
           <textarea class="form-control" name="comment" ${isValidate ? '' : 'required'} placeholder="${isValidate ? 'Ex: Dossier conforme...' : 'Expliquez clairement la raison pour aviser le demandeur...'}"></textarea>
         </div>
         <button class="btn ${isValidate ? 'btn-success' : 'btn-danger'} btn-block" type="submit">
-          ${isValidate ? '✓ Confirmer la validation de la carte' : '✗ Confirmer &amp; Aviser le demandeur'}
+          ${isValidate ? '✓ Confirmer la validation de la Carte de Service' : '✗ Confirmer &amp; Aviser le demandeur'}
         </button>
       </form>
     `);
@@ -1451,9 +1497,11 @@ window.ViewsModules = {
           body: JSON.stringify({ decision, comment: comment || null })
         });
         closeModal();
-        showToast(isValidate ? 'Carte de membre validée et membre avisé !' : 'Refus / Invalidation enregistré et motif envoyé au membre.', 'success');
+        showToast(isValidate ? 'Carte de Service validée et membre avisé !' : 'Refus / Invalidation enregistré et motif envoyé au membre.', 'success');
         const cur = window.AppState.currentRoute;
-        if (cur === 'rights') this.renderRightsManager(document.getElementById('page-content'));
+        const unifiedSlot = document.getElementById('unified-rights-slot');
+        if (unifiedSlot) this.renderServiceCardsAndRights(unifiedSlot);
+        else if (cur === 'rights') this.renderRightsManager(document.getElementById('page-content'));
         else if (cur === 'messaging') this.renderMessaging(document.getElementById('page-content'));
         else this.renderMembers(document.getElementById('page-content'));
       } catch (err) {
@@ -1543,8 +1591,90 @@ window.ViewsModules = {
   },
 
   // ---------------------------------------------------------------------------
-  // 3B. FICHIER D'ATTRIBUTION DES DROITS & VALIDATIONS (Président & Vice-Président UNIQUEMENT)
+  // 3B. CARTES DE SERVICE (ADMIN, STAFF, PRÉSIDENCE, VICE-PRÉSIDENCE) & DROITS
   // ---------------------------------------------------------------------------
+  async renderServiceCardsAndRights(container) {
+    const { user, permissions } = window.AppState.session;
+    container.innerHTML = `<div class="card">Chargement des Cartes de Service (Administration, Staff &amp; Direction)...</div>`;
+    try {
+      const allMembers = await API.request('/api/members');
+      const serviceHolders = allMembers.filter((m) => m.profile_category !== 'danseur' || m.role !== 'danseur');
+
+      container.innerHTML = `
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">🪪 Cartes de Service — Administration, Staff, Présidence &amp; Vice-Présidence (${serviceHolders.length})</div>
+              <div class="card-subtitle">
+                Distinctes des Licences Athlètes : validées par la hiérarchie (<b>Président, Vice-Président, SG ou DTN</b>). Hachurées « EN COURS » tant que la hiérarchie n'a pas validé.
+              </div>
+            </div>
+            <button class="btn btn-outline btn-sm" onclick="ViewsModules.renderServiceCardsAndRights(document.getElementById('unified-rights-slot') || document.getElementById('page-content'))">Actualiser</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Titulaire &amp; Instance</th>
+                  <th>Catégorie &amp; Fonction</th>
+                  <th>Matricule</th>
+                  <th>Statut Carte de Service</th>
+                  <th>Validation Hiérarchique</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${serviceHolders.map((m) => {
+                  const isPres = ['president', 'vice_president'].includes(m.role);
+                  const cStatus = (m.card_validation_status && m.card_validation_status !== 'none') ? m.card_validation_status : m.license_status;
+                  return `
+                    <tr>
+                      <td>
+                        <b>${esc(m.full_name)}</b><br/>
+                        <span style="font-size:0.75rem;color:var(--muted);">${m.profile_category === 'direction' ? 'Direction Nationale' : esc(m.league_name || m.club_name || 'National')} • ${esc(m.email || m.phone_primary || '—')}</span>
+                      </td>
+                      <td>
+                        <span class="badge badge-navy">${esc(t('cat_' + m.profile_category))}</span><br/>
+                        <span style="font-size:0.76rem;color:var(--muted);">${esc((m.federation_function || m.sub_category || t('role_' + m.role)).replace(/\(Compte Privilégié\)/gi, '').trim())}</span>
+                      </td>
+                      <td><b>${esc(m.official_matricule || 'En attente')}</b></td>
+                      <td>${statusBadge(cStatus)}</td>
+                      <td style="white-space:nowrap;">
+                        ${!isPres && m.card_validation_status === 'pending_card_step1' && ['secretaire_general', 'secretaire_general_adjoint', 'directeur_technique', 'president_ligue'].includes(user.role) ? `
+                          <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardStepDecision(${m.id}, 'card-step1', 'approve', '${esc(m.full_name)}')">✓ Étape 1</button>
+                          <button class="btn btn-danger btn-sm" onclick="ViewsModules.memberCardStepDecision(${m.id}, 'card-step1', 'reject', '${esc(m.full_name)}')">✗ Refuser</button>
+                        ` : ''}
+                        ${!isPres && m.card_validation_status === 'pending_card_step2' && ['secretaire_general', 'president', 'vice_president'].includes(user.role) ? `
+                          <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardStepDecision(${m.id}, 'card-step2', 'approve', '${esc(m.full_name)}')">✓ Étape 2</button>
+                          <button class="btn btn-danger btn-sm" onclick="ViewsModules.memberCardStepDecision(${m.id}, 'card-step2', 'reject', '${esc(m.full_name)}')">✗ Refuser</button>
+                        ` : ''}
+                        ${!isPres && (permissions.is_admin || ['president', 'vice_president', 'secretaire_general', 'directeur_technique', 'admin_systeme'].includes(user.role)) ? `
+                          <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, 'validate', '${esc(m.full_name)}')">✓ Valider</button>
+                          <button class="btn btn-danger btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, '${cStatus === 'approved' ? 'invalidate' : 'refuse'}', '${esc(m.full_name)}')">✗ ${cStatus === 'approved' ? 'Invalider' : 'Refuser'}</button>
+                        ` : ''}
+                        ${isPres && permissions.can_validate_presidency_cards ? `
+                          <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, 'validate', '${esc(m.full_name)}')">✓ Valider (Admin Système)</button>
+                          <button class="btn btn-danger btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, 'invalidate', '${esc(m.full_name)}')">✗ Invalider</button>
+                        ` : (isPres ? `<span class="badge badge-gold">★ Direction Nationale</span>` : '')}
+                      </td>
+                    </tr>
+                  `;
+                }).join('') || '<tr><td colspan="5" class="card-subtitle">Aucune Carte de Service enregistrée dans votre périmètre.</td></tr>'}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        ${permissions.can_manage_rights ? `<div id="embedded-rights-matrix"></div>` : ''}
+      `;
+
+      if (permissions.can_manage_rights) {
+        const slot = document.getElementById('embedded-rights-matrix');
+        if (slot) await this.renderRightsManager(slot);
+      }
+    } catch (err) {
+      container.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`;
+    }
+  },
+
   async renderRightsManager(container) {
     container.innerHTML = `<div class="card">Chargement du Fichier des Droits &amp; Validations...</div>`;
     try {
@@ -1555,7 +1685,7 @@ window.ViewsModules = {
           <div class="card-header">
             <div>
               <div class="card-title">🔑 Fichier d'Attribution des Droits &amp; Validations (Président / Vice-Président)</div>
-              <div class="card-subtitle">Octroyez ou retirez en 1 clic le droit de valider/invalider les licences et les cartes de membre</div>
+              <div class="card-subtitle">Octroyez ou retirez en 1 clic le droit de valider/invalider les licences et les Cartes de Service</div>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <a class="btn btn-success btn-sm" href="${API.downloadUrl('/api/members/rights/export/excel')}" target="_blank">📊 Exporter le Fichier Droits (.xlsx)</a>
@@ -1566,8 +1696,8 @@ window.ViewsModules = {
           <div class="alert" style="font-size:0.83rem;line-height:1.55;">
             <b>Règles de gouvernance FECODAS :</b><br/>
             • <b>Écriture / Modification du Fichier Membres :</b> strictement réservée au <b>Président</b>, au <b>Vice-Président</b> et au <b>Secrétaire Général (SG)</b>. Tous les autres membres sont en <b>Lecture seule</b>.<br/>
-            • <b>1ère Validation Licences :</b> en <b>Province → Président de la Ligue</b> | à <b>Kinshasa → Directeur Technique</b>.<br/>
-            • Utilisez les boutons ci-dessous pour <b>octroyer ou retirer</b> à un DT ou à tout membre le droit de <b>valider / invalider les licences</b> ou les <b>cartes de membre</b>.
+            • <b>Validation Licences, Cartes de Service &amp; Compétitions :</b> hiérarchie habilitée (<b>Président, Vice-Président, SG, DTN</b> + validateurs autorisés).<br/>
+            • Utilisez les boutons ci-dessous pour <b>octroyer ou retirer</b> à un membre le droit de <b>valider / invalider les licences</b> ou les <b>Cartes de Service</b>.
           </div>
 
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
@@ -1590,8 +1720,8 @@ window.ViewsModules = {
                   <th>Rôle &amp; Fonction</th>
                   <th>Fichier Membres</th>
                   <th>Droit Validation / Invalidation Licences</th>
-                  <th>Droit Validation / Invalidation Cartes Membre</th>
-                  <th>Statut Carte</th>
+                  <th>Droit Validation / Invalidation Cartes de Service</th>
+                  <th>Statut Carte de Service</th>
                 </tr>
               </thead>
               <tbody>
@@ -1732,7 +1862,7 @@ window.ViewsModules = {
         method: 'PUT',
         body: JSON.stringify(body)
       });
-      const label = field === 'can_validate_licenses' ? 'Droit de validation des licences' : 'Droit de validation des cartes de membre';
+      const label = field === 'can_validate_licenses' ? 'Droit de validation des licences' : 'Droit de validation des cartes de service';
       showToast(`${label} ${newValue ? 'octroyé ✓' : 'retiré ✗'} !`, 'success');
       this.renderRightsManager(document.getElementById('unified-rights-slot') || document.getElementById('page-content'));
     } catch (err) {
@@ -1897,20 +2027,24 @@ window.ViewsModules = {
                   <button class="btn btn-danger btn-sm" onclick="ViewsCore.openDecisionModal(${n.action_context.target_id}, 'validate-step2', 'Refuser la licence #${n.action_context.target_id} — ${esc(n.action_context.member_name)}', 'reject')">✗ Refuser (avec motif)</button>
                 ` : ''}
                 ${n.action_context && n.action_context.type === 'official_account' ? `
-                  <button class="btn btn-success btn-sm" onclick="ViewsModules.approveOfficialAccount(${n.action_context.target_id}, '${esc(n.action_context.requested_role)}', true, '${esc(n.action_context.member_name)}')">✓ Valider Compte &amp; Carte Membre</button>
+                  <button class="btn btn-success btn-sm" onclick="ViewsModules.approveOfficialAccount(${n.action_context.target_id}, '${esc(n.action_context.requested_role)}', true, '${esc(n.action_context.member_name)}')">✓ Valider Compte &amp; Carte de Service</button>
                   <button class="btn btn-danger btn-sm" onclick="ViewsModules.approveOfficialAccount(${n.action_context.target_id}, '${esc(n.action_context.requested_role)}', false, '${esc(n.action_context.member_name)}')">✗ Refuser (avec motif)</button>
                 ` : ''}
                 ${n.action_context && n.action_context.type === 'member_card_step1' ? `
-                  <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardStepDecision(${n.action_context.profile_id}, 'card-step1', 'approve', '${esc(n.action_context.member_name)}')">✓ Valider Carte (Étape 1)</button>
+                  <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardStepDecision(${n.action_context.profile_id}, 'card-step1', 'approve', '${esc(n.action_context.member_name)}')">✓ Valider Carte de Service (Étape 1)</button>
                   <button class="btn btn-danger btn-sm" onclick="ViewsModules.memberCardStepDecision(${n.action_context.profile_id}, 'card-step1', 'reject', '${esc(n.action_context.member_name)}')">✗ Refuser (avec motif)</button>
                 ` : ''}
                 ${n.action_context && n.action_context.type === 'member_card_step2' ? `
-                  <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardStepDecision(${n.action_context.profile_id}, 'card-step2', 'approve', '${esc(n.action_context.member_name)}')">✓ Valider Carte (Étape 2)</button>
+                  <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardStepDecision(${n.action_context.profile_id}, 'card-step2', 'approve', '${esc(n.action_context.member_name)}')">✓ Valider Carte de Service (Étape 2)</button>
                   <button class="btn btn-danger btn-sm" onclick="ViewsModules.memberCardStepDecision(${n.action_context.profile_id}, 'card-step2', 'reject', '${esc(n.action_context.member_name)}')">✗ Refuser (avec motif)</button>
                 ` : ''}
                 ${n.action_context && n.action_context.type === 'member_card_presidency' ? `
                   <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardDecision(${n.action_context.profile_id}, 'validate', '${esc(n.action_context.member_name)}')">✓ Valider (Admin Système)</button>
                   <button class="btn btn-danger btn-sm" onclick="ViewsModules.memberCardDecision(${n.action_context.profile_id}, 'refuse', '${esc(n.action_context.member_name)}')">✗ Refuser (avec motif)</button>
+                ` : ''}
+                ${n.action_context && n.action_context.type === 'event_reg' ? `
+                  <button class="btn btn-success btn-sm" onclick="ViewsModules.updateRegStatus(${n.action_context.target_id}, 'inscrit', ${n.action_context.event_id}, '${esc(n.action_context.event_title)}')">✓ Valider Inscription Compétition</button>
+                  <button class="btn btn-danger btn-sm" onclick="ViewsModules.refuseEventRegistration(${n.action_context.target_id}, ${n.action_context.event_id}, '${esc(n.action_context.event_title)}', '${esc(n.action_context.member_name)}')">✗ Refuser (avec motif)</button>
                 ` : ''}
                 ${n.whatsapp_link ? `<a class="btn btn-outline btn-sm" href="${esc(n.whatsapp_link)}" target="_blank">💬 Ouvrir WhatsApp</a>` : ''}
                 ${n.action_url ? `<a class="btn btn-gold btn-sm" href="${esc(n.action_url)}">🔗 Ouvrir le lien</a>` : ''}

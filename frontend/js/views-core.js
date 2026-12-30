@@ -703,9 +703,9 @@ window.ViewsCore = {
           <div class="card">
             <div class="card-header">
               <div>
-                <div class="card-title">${isDirectionNational ? 'Ma Carte de Membre — Direction Nationale' : (isOfficialMember ? 'Ma Carte Officielle de Membre' : 'Ma Carte de Licence Fédérale')}</div>
+                <div class="card-title">${isDirectionNational ? '🪪 Ma Carte de Service — Direction Nationale' : (isOfficialMember ? '🪪 Ma Carte de Service Officielle' : '🏅 Ma Licence Fédérale (Athlète / Danseur)')}</div>
                 <div class="card-subtitle">
-                  ${esc(t('cat_' + profile.profile_category))}
+                  ${isOfficialMember ? 'Administration / Staff / Direction' : 'Athlète / Danseur'} • ${esc(t('cat_' + profile.profile_category))}
                   ${!isDirectionNational && profile.league_name ? ' • ' + esc(profile.league_name) : ''}
                   ${!isDirectionNational && profile.club_name ? ' • ' + esc(profile.club_name) : ''}
                 </div>
@@ -715,16 +715,16 @@ window.ViewsCore = {
                 : statusBadge(profile.license_status)}
             </div>
 
-            <div class="license-visual" style="position:relative;overflow:hidden;">
-              ${isDancerOnly && profile.license_status !== 'approved' ? `
-                <div style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%) rotate(-26deg);width:145%;padding:10px 0;background:linear-gradient(90deg,rgba(153,27,27,0.95),rgba(214,40,57,0.96),rgba(153,27,27,0.95));border-top:2.5px solid #FDE68A;border-bottom:2.5px solid #FDE68A;text-align:center;z-index:12;box-shadow:0 4px 20px rgba(0,0,0,0.5);pointer-events:none;">
-                  <span style="color:#FFFFFF;font-weight:900;font-size:0.86rem;letter-spacing:2.6px;text-transform:uppercase;white-space:nowrap;">EN COURS DE VALIDATION</span>
+            <div class="license-visual" style="position:relative;overflow:hidden;${isOfficialMember
+              ? 'background:linear-gradient(135deg,#061742 0%,#0A2463 60%,#1E293B 100%);border:2px solid #E8A317;'
+              : 'background:linear-gradient(135deg,#0F2B6B 0%,#1D4ED8 55%,#0F766E 100%);border:2px solid #38BDF8;'}">
+              ${((isDancerOnly && profile.license_status !== 'approved') || (isOfficialMember && profile.card_validation_status !== 'approved')) ? `
+                <div style="position:absolute;inset:0;background:repeating-linear-gradient(-45deg,rgba(255,255,255,0.06) 0px,rgba(255,255,255,0.06) 8px,rgba(153,27,27,0.22) 8px,rgba(153,27,27,0.22) 16px);z-index:10;pointer-events:none;"></div>
+                <div style="position:absolute;top:50%;left:0;right:0;transform:translateY(-50%);padding:10px 12px;background:linear-gradient(90deg,rgba(153,27,27,0.96),rgba(214,40,57,0.97),rgba(153,27,27,0.96));border-top:2.5px solid #FDE68A;border-bottom:2.5px solid #FDE68A;text-align:center;z-index:12;box-shadow:0 4px 20px rgba(0,0,0,0.52);pointer-events:none;">
+                  <div style="color:#FFFFFF;font-weight:900;font-size:0.9rem;letter-spacing:2.4px;text-transform:uppercase;">${isDancerOnly ? 'DEMANDE EN COURS' : 'EN COURS'}</div>
+                  <div style="color:#FDE68A;font-weight:700;font-size:0.66rem;margin-top:2px;">${isDancerOnly ? 'Paiement des frais de licence en attente' : 'Carte de Service en attente de validation hiérarchique'}</div>
                 </div>
-              ` : (isOfficialMember && profile.card_validation_status !== 'approved' ? `
-                <div style="position:absolute;top:0;bottom:0;left:50%;transform:translateX(-50%);width:48px;background:linear-gradient(180deg,rgba(214,40,57,0.94),rgba(153,27,27,0.96));border-left:2px solid #FDE68A;border-right:2px solid #FDE68A;display:flex;align-items:center;justify-content:center;z-index:10;box-shadow:0 0 18px rgba(0,0,0,0.45);pointer-events:none;">
-                  <span style="writing-mode:vertical-rl;transform:rotate(180deg);color:#FFFFFF;font-weight:900;font-size:0.78rem;letter-spacing:2.2px;text-transform:uppercase;white-space:nowrap;">EN COURS DE VALIDATION</span>
-                </div>
-              ` : '')}
+              ` : ''}
               <img src="/static/icons/fecodas-stamp-light.png" alt="Cachet FECODAS" style="position:absolute;right:12px;bottom:10px;width:74px;height:74px;opacity:0.85;pointer-events:none;" />
               <div style="font-size:0.65rem;color:#FDE68A;font-weight:800;letter-spacing:0.5px;border-bottom:1px solid rgba(255,255,255,0.16);padding-bottom:6px;margin-bottom:10px;">
                 RÉPUBLIQUE DÉMOCRATIQUE DU CONGO • MINISTÈRE DES SPORTS ET LOISIRS
@@ -734,21 +734,22 @@ window.ViewsCore = {
                   ? `<img src="${esc(profile.photo_url)}" class="avatar" alt="Photo" />`
                   : `<div class="avatar">${esc((profile.first_name[0] || '') + (profile.last_name[0] || ''))}</div>`}
                 <div>
-                  <div style="font-size:0.75rem;color:#FDE68A;font-weight:700;">FECODAS • WDSF</div>
+                  <div style="font-size:0.72rem;color:${isOfficialMember ? '#FDE68A' : '#7DD3FC'};font-weight:800;letter-spacing:0.4px;">
+                    ${isOfficialMember ? '🪪 CARTE DE SERVICE OFFICIELLE • FECODAS' : '🏅 LICENCE FÉDÉRALE ATHLÈTE • FECODAS / WDSF'}
+                  </div>
                   <div style="font-size:1.15rem;font-weight:800;">
                     ${esc(profile.first_name)} ${esc(profile.last_name)}
-                    ${profile.athlete_nickname ? `<span style="font-size:0.86rem;color:#FDE68A;font-weight:700;"> « ${esc(profile.athlete_nickname)} »</span>` : ''}
+                    ${isDancerOnly && profile.athlete_nickname ? `<span style="font-size:0.86rem;color:#FDE68A;font-weight:700;"> « ${esc(profile.athlete_nickname)} »</span>` : ''}
                   </div>
                   <div style="font-size:0.8rem;color:#E2E8F0;margin-top:2px;"><b>Fonction :</b> ${esc(cleanDashFunction)}</div>
                   <div class="license-num">${esc(
                     isOfficialMember
-                      ? (profile.card_validation_status === 'approved' ? (profile.official_matricule || 'CARTE ACTIVE') : 'CARTE EN COURS DE VALIDATION')
-                      : (profile.license_number || 'LICENCE EN ATTENTE')
+                      ? (profile.card_validation_status === 'approved' ? (profile.official_matricule || 'CARTE ACTIVE') : 'EN COURS')
+                      : (profile.license_number || 'DEMANDE EN COURS')
                   )}</div>
-                  ${profile.official_matricule && profile.license_number ? `<div style="font-size:0.78rem;color:#FDE68A;">Matricule Officiel : ${esc(profile.official_matricule)}</div>` : ''}
                   ${isDirectionNational ? `<div style="font-size:0.76rem;color:#CBD5E1;margin-top:2px;">Direction / Bureau Exécutif National</div>` : (
                     isOfficialMember
-                      ? `<div style="font-size:0.76rem;color:#CBD5E1;margin-top:2px;">${profile.card_validation_status === 'approved' ? 'Carte officielle active' : 'En attente de validation fédérale'}</div>`
+                      ? `<div style="font-size:0.76rem;color:#CBD5E1;margin-top:2px;">${profile.card_validation_status === 'approved' ? 'Carte de Service officielle active' : 'En attente de validation hiérarchique'}</div>`
                       : `<div style="font-size:0.78rem;color:#CBD5E1;margin-top:2px;">${profile.disciplines.map((d) => d.name).join(', ') || 'Complétez vos disciplines'}</div>`
                   )}
                 </div>
@@ -756,13 +757,15 @@ window.ViewsCore = {
             </div>
 
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">
-              <button class="btn btn-royal btn-sm" onclick="navigate('card')">📱 Ma Carte Mobile</button>
+              <button class="btn btn-royal btn-sm" onclick="navigate('card')">${isOfficialMember ? '🪪 Ma Carte de Service' : '🏅 Ma Licence'}</button>
               <button class="btn btn-primary btn-sm" onclick="navigate('profile')">Compléter mon profil</button>
-              ${isDancerOnly ? `<button class="btn btn-gold btn-sm" onclick="navigate('licenses')">Demander / Suivre ma licence</button>` : ''}
-              ${isOfficial ? `<button class="btn btn-gold btn-sm" onclick="navigate('licenses')">Validations Licences</button>` : ''}
-              ${myOwnApproved ? `<a class="btn btn-success btn-sm" href="${API.downloadUrl('/api/licenses/' + myOwnApproved.id + '/pdf')}" target="_blank">PDF Officiel</a>` : ''}
+              ${isDancerOnly ? `<button class="btn btn-gold btn-sm" onclick="navigate('licenses')">📝 Demander / Suivre ma licence</button>` : ''}
+              ${isOfficial ? `<button class="btn btn-gold btn-sm" onclick="navigate('licenses')">📋 Licences &amp; Cartes de Service</button>` : ''}
+              ${isDancerOnly && myOwnApproved ? `<a class="btn btn-success btn-sm" href="${API.downloadUrl('/api/licenses/' + myOwnApproved.id + '/pdf')}" target="_blank">📄 Licence PDF</a>` : ''}
+              ${isOfficialMember && profile.card_validation_status === 'approved' ? `<a class="btn btn-success btn-sm" href="${API.downloadUrl('/api/licenses/my-card/pdf')}" target="_blank">📄 Carte de Service PDF</a>` : ''}
               ${isDancerOnly && !myOwnApproved ? `<button class="btn btn-outline btn-sm" onclick="ViewsCore.openPaymentInstructionsModal()">🏦 Instructions Paiement (RIB)</button>` : ''}
-              ${(myOwnApproved || (isOfficialMember && profile.card_validation_status === 'approved' && profile.official_matricule)) ? `<a class="btn btn-outline btn-sm" href="#/verify/${encodeURIComponent(profile.license_number || profile.official_matricule)}">Vérif. QR</a>` : ''}
+              ${(isDancerOnly && myOwnApproved) ? `<a class="btn btn-outline btn-sm" href="#/verify/${encodeURIComponent(profile.license_number)}">Vérif. QR</a>` : ''}
+              ${(isOfficialMember && profile.card_validation_status === 'approved' && profile.official_matricule) ? `<a class="btn btn-outline btn-sm" href="#/verify/${encodeURIComponent(profile.official_matricule)}">Vérif. QR</a>` : ''}
             </div>
           </div>
 
@@ -832,6 +835,7 @@ window.ViewsCore = {
       const selectedDiscs = new Set(profile.discipline_ids || []);
       const roAttr = permissions.can_write ? '' : 'disabled';
       const isAdmin = !!permissions.is_admin;
+      const isServiceProfile = profile.profile_category !== 'danseur' || user.role !== 'danseur';
 
       container.innerHTML = `
         ${!permissions.can_write ? `<div class="alert alert-warn">🔒 ${esc(t('read_only_notice'))}</div>` : ''}
@@ -844,23 +848,24 @@ window.ViewsCore = {
                 ${isAdmin ? `<span class="badge badge-navy" style="margin-left:8px;border:1px solid var(--gold);color:#FDE68A;">🛡️ ADMINISTRATEUR</span>` : ''}
               </div>
               <div class="card-subtitle">
-                Rôle fédéral : <b>${esc(t('role_' + user.role))}</b>
-                ${profile.official_matricule ? ' • Matricule : <b>' + esc(profile.official_matricule) + '</b>' : ''}
-                ${profile.license_number ? ' • Licence : <b>' + esc(profile.license_number) + '</b>' : ''}
+                Rôle fédéral : <b>${esc(t('role_' + user.role))}</b> • Document officiel :
+                <b>${isServiceProfile ? '🪪 Carte de Service (Administration / Staff / Direction)' : '🏅 Licence Fédérale (Athlète / Danseur)'}</b>
+                ${isServiceProfile && profile.official_matricule ? ' • Matricule : <b>' + esc(profile.official_matricule) + '</b>' : ''}
+                ${!isServiceProfile && profile.license_number ? ' • Licence : <b>' + esc(profile.license_number) + '</b>' : ''}
               </div>
             </div>
-            ${statusBadge(profile.license_status)}
+            ${statusBadge(isServiceProfile ? (profile.card_validation_status || profile.license_status) : profile.license_status)}
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;font-size:0.78rem;">
             ${isAdmin ? `<span class="badge badge-gold">🔑 Gestion des Droits &amp; Paramètres Admin</span>` : ''}
             <span class="badge ${permissions.can_edit_members_file ? 'badge-green' : 'badge-gray'}">
               ${permissions.can_edit_members_file ? '✏️ Fichier Membres : Écriture autorisée' : '🔒 Fichier Membres : Lecture seule'}
             </span>
-            ${permissions.can_validate_licenses ? `<span class="badge badge-blue">✓ Validateur Licences</span>` : ''}
-            ${permissions.can_validate_member_cards ? `<span class="badge badge-green">✓ Validateur Cartes de Membre</span>` : ''}
+            ${permissions.can_validate_licenses ? `<span class="badge badge-blue">✓ Validateur Licences Athlètes</span>` : ''}
+            ${permissions.can_validate_member_cards ? `<span class="badge badge-green">✓ Validateur Cartes de Service</span>` : ''}
             ${permissions.can_validate_presidency_cards ? `<span class="badge badge-navy">🛡️ Validation Cartes Présidence (Admin Système)</span>` : ''}
           </div>
-          ${isAdmin ? `<div style="font-size:0.74rem;color:var(--muted);margin-top:8px;">ℹ️ Votre statut <b>Administrateur</b> est visible ici et dans la barre du portail (il n'est volontairement pas imprimé sur la carte officielle).</div>` : ''}
+          ${isAdmin ? `<div style="font-size:0.74rem;color:var(--muted);margin-top:8px;">ℹ️ Votre statut <b>Administrateur</b> est visible ici et dans la barre du portail (il n'est volontairement pas imprimé sur la Carte de Service).</div>` : ''}
         </div>
 
         <div class="card">
@@ -869,7 +874,7 @@ window.ViewsCore = {
               <div class="card-title">Photo d'identité &amp; Pièce d'identité chiffrée</div>
               <div class="card-subtitle">Compression automatique avant envoi • Pièce d'identité chiffrée au repos (RGPD)</div>
             </div>
-            ${statusBadge(profile.license_status)}
+            ${statusBadge(isServiceProfile ? (profile.card_validation_status || profile.license_status) : profile.license_status)}
           </div>
 
           <div class="grid-2">
@@ -879,7 +884,7 @@ window.ViewsCore = {
                 : `<div id="profile-photo-preview" class="avatar">${esc((profile.first_name[0] || '') + (profile.last_name[0] || ''))}</div>`}
               <div>
                 <div style="font-weight:700;font-size:0.9rem;">Photo d'identité officielle</div>
-                <div style="font-size:0.78rem;color:var(--muted);margin-bottom:8px;">Utilisée sur votre carte de licence PDF</div>
+                <div style="font-size:0.78rem;color:var(--muted);margin-bottom:8px;">${isServiceProfile ? 'Utilisée sur votre Carte de Service Officielle PDF' : 'Utilisée sur votre Licence Fédérale Athlète PDF'}</div>
                 <input type="file" id="input-photo-file" accept="image/*" class="hidden" />
                 <button class="btn btn-primary btn-sm" id="btn-pick-photo" type="button" ${roAttr}>Téléverser &amp; Recadrer</button>
               </div>
@@ -1076,8 +1081,9 @@ window.ViewsCore = {
               </div>
             </div>
 
+            ${!isServiceProfile ? `
             <div class="form-group" style="background:#F8FAFC;border:1px solid var(--border);border-radius:10px;padding:12px 14px;">
-              <label class="form-label" style="margin-bottom:8px;">Demande de licence souhaitée (cochez une ou les deux cases)</label>
+              <label class="form-label" style="margin-bottom:8px;">Demande de Licence Athlète souhaitée (cochez une ou les deux cases)</label>
               <div style="display:flex;gap:18px;flex-wrap:wrap;font-size:0.9rem;font-weight:600;">
                 <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
                   <input type="checkbox" name="request_national_license" ${profile.request_national_license !== false ? 'checked' : ''} ${roAttr} />
@@ -1089,10 +1095,11 @@ window.ViewsCore = {
                 </label>
               </div>
             </div>
+            ` : ''}
 
             <div class="grid-3">
               <div class="form-group">
-                <label class="form-label">Fonction exacte (affichée sur votre carte de membre) *</label>
+                <label class="form-label">${isServiceProfile ? 'Fonction exacte (affichée sur votre Carte de Service) *' : 'Catégorie / Fonction (affichée sur votre Licence) *'}</label>
                 <input class="form-control" name="federation_function" list="func-list" value="${esc((profile.federation_function || '').replace(/\(Compte Privilégié\)/gi, '').trim())}" placeholder="Ex: Président, Vice-Président, SG, Président de la Ligue, Secrétaire de la Ligue, Coach..." ${roAttr} />
                 <datalist id="func-list">
                   <option value="Artiste"></option>
@@ -1128,7 +1135,7 @@ window.ViewsCore = {
               </div>
             </div>
             <div style="font-size:0.76rem;color:var(--muted);margin-bottom:10px;">
-              ℹ️ <i>Les membres de la <b>Direction Nationale</b> n'ont ni club ni ville de rattachement affichés sur leur carte. Les cartes de membre et licences ont une <b>validité d'1 an</b> (sauf Président, Vice-Président et Secrétaire Général).</i>
+              ℹ️ <i><b>Dissociation officielle :</b> la <b>Carte de Service</b> concerne l'Administration, le Staff, la Présidence et la Vice-Présidence (sans club ni ville pour la Direction Nationale ; sans durée d'expiration pour Président, Vice-Président et SG). La <b>Licence Fédérale</b> (validité 1 an) concerne exclusivement les <b>Athlètes / Danseurs</b>.</i>
             </div>
 
             ${permissions.can_write ? `
@@ -1338,37 +1345,41 @@ window.ViewsCore = {
   },
 
   // ---------------------------------------------------------------------------
-  // 4. LICENSES, RIGHTS & VALIDATIONS (UNIFIED PAGE)
+  // 4. LICENSES (ATHLETES/DANCERS) & SERVICE CARDS (ADMIN/STAFF/DIRECTION) — DISSOCIATED TABS
   // ---------------------------------------------------------------------------
   async renderLicenses(container, activeTab = 'licenses') {
     const { user, profile, permissions, federation } = window.AppState.session;
-    const showRightsTab = !!permissions.can_manage_rights;
-    const currentTab = (activeTab === 'rights' && showRightsTab) ? 'rights' : 'licenses';
+    const isAthleteOnly = profile.profile_category === 'danseur' && user.role === 'danseur';
+    const showServiceCardsTab = !isAthleteOnly && (
+      permissions.can_manage_rights
+      || permissions.can_validate_member_cards
+      || permissions.can_validate_presidency_cards
+    );
+    const currentTab = (activeTab === 'rights' && showServiceCardsTab) ? 'rights' : 'licenses';
 
     container.innerHTML = `<div class="card">Chargement des dossiers &amp; validations...</div>`;
     try {
       if (currentTab === 'rights') {
         container.innerHTML = `
           <div class="tabs" id="unified-lic-tabs" style="margin-bottom:14px;">
-            <button class="tab-btn" data-utab="licenses">🏅 Demandes de Licences &amp; Validations</button>
-            <button class="tab-btn active" data-utab="rights">🔑 Droits &amp; Validations Cartes de Membre</button>
+            <button class="tab-btn" data-utab="licenses">🏅 Licences (Athlètes &amp; Danseurs)</button>
+            <button class="tab-btn active" data-utab="rights">🪪 Cartes de Service (Admin, Staff &amp; Direction)</button>
           </div>
           <div id="unified-rights-slot"></div>
         `;
         container.querySelectorAll('#unified-lic-tabs .tab-btn').forEach((b) => {
           b.onclick = () => this.renderLicenses(container, b.dataset.utab);
         });
-        return ViewsModules.renderRightsManager(document.getElementById('unified-rights-slot'));
+        return ViewsModules.renderServiceCardsAndRights(document.getElementById('unified-rights-slot'));
       }
 
       const apps = await API.request('/api/licenses');
-      const reqSG = federation.require_sg_step;
 
       container.innerHTML = `
-        ${showRightsTab ? `
+        ${showServiceCardsTab ? `
           <div class="tabs" id="unified-lic-tabs" style="margin-bottom:14px;">
-            <button class="tab-btn active" data-utab="licenses">🏅 Demandes de Licences &amp; Validations (${apps.length})</button>
-            <button class="tab-btn" data-utab="rights">🔑 Droits &amp; Validations Cartes de Membre</button>
+            <button class="tab-btn active" data-utab="licenses">🏅 Licences (Athlètes &amp; Danseurs) — ${apps.length}</button>
+            <button class="tab-btn" data-utab="rights">🪪 Cartes de Service (Admin, Staff &amp; Direction)</button>
           </div>
         ` : ''}
         ${!permissions.can_write ? `<div class="alert alert-warn">🔒 ${esc(t('read_only_notice'))}</div>` : ''}
@@ -1376,18 +1387,18 @@ window.ViewsCore = {
         <div class="card">
           <div class="card-header">
             <div>
-              <div class="card-title">Circuit Officiel de Validation des Licences &amp; Cartes de Service (Validité 1 an)</div>
+              <div class="card-title">🏅 Licences Fédérales — Athlètes &amp; Danseurs (Validité 1 an)</div>
               <div class="card-subtitle">
-                <b>Validateurs autorisés : SG, Président, Vice-Président ou Directeur Technique</b> (et Président de Ligue en province) → <b>Paiement</b> → <b>Licence active (sans barre oblique)</b>
+                <b>Circuit réservé exclusivement aux Athlètes / Danseurs :</b> Validation hiérarchique (<b>Président, Vice-Président, SG, DTN</b> / Président de Ligue en province) → <b>Paiement</b> → <b>Envoi automatique de la Licence</b> (hachurée « DEMANDE EN COURS » avant paiement)
               </div>
             </div>
-            ${permissions.can_write ? `<button class="btn btn-gold" id="btn-new-license-app">+ Nouvelle demande de licence ${new Date().getFullYear()}</button>` : ''}
+            ${isAthleteOnly && permissions.can_write ? `<button class="btn btn-gold" id="btn-new-license-app">+ Nouvelle demande de licence ${new Date().getFullYear()}</button>` : ''}
           </div>
           <div class="stepper">
-            <div class="step-pill done"><b>0. Soumission</b><br/>Accusé instantané + Alerte Province / Kinshasa</div>
-            <div class="step-pill active"><b>1. Étape 1 (Province / Kinshasa)</b><br/>Province : Président de la Ligue<br/>Kinshasa : Directeur Technique</div>
+            <div class="step-pill done"><b>0. Soumission Athlète</b><br/>Accusé instantané + Alerte hiérarchie</div>
+            <div class="step-pill active"><b>1. Étape 1 (Province / Kinshasa)</b><br/>Province : Président de la Ligue<br/>Kinshasa : Directeur Technique (DTN)</div>
             <div class="step-pill"><b>2. Étape 2 (Validation Nationale)</b><br/>SG / Président National / Vice-Président National</div>
-            <div class="step-pill"><b>3. Paiement &amp; Licence (1 an)</b><br/>Téléchargement débloqué uniquement après paiement</div>
+            <div class="step-pill"><b>3. Paiement &amp; Licence (1 an)</b><br/>Envoi via le canal choisi à l'inscription</div>
           </div>
         </div>
 
@@ -1757,6 +1768,7 @@ window.ViewsCore = {
     root.innerHTML = `<div class="auth-wrapper"><div class="auth-card">Vérification officielle FECODAS...</div></div>`;
     try {
       const info = await API.request(`/api/licenses/verify/${encodeURIComponent(licenseNumber)}`);
+      const isSvcVerify = info.document_kind === 'service_card';
       root.innerHTML = `
         <div class="auth-wrapper">
           <div class="auth-card" style="max-width:520px;">
@@ -1764,12 +1776,12 @@ window.ViewsCore = {
               <img src="/static/icons/fecodas-logo.svg" alt="FECODAS" />
               <div style="font-size:0.72rem;font-weight:800;color:var(--navy);letter-spacing:0.4px;margin-top:4px;">${esc(info.country_header || 'RÉPUBLIQUE DÉMOCRATIQUE DU CONGO')}</div>
               <div style="font-size:0.68rem;font-weight:700;color:var(--muted);">${esc(info.ministry_header || 'MINISTÈRE DES SPORTS ET LOISIRS')}</div>
-              <h1>Vérification Officielle de Carte / Licence</h1>
+              <h1>${isSvcVerify ? '🪪 Vérification — Carte de Service' : '🏅 Vérification — Licence Athlète'}</h1>
               <p>Registre National FECODAS • Affilié WDSF</p>
             </div>
             ${info.valid ? `
               <div class="alert alert-success" style="text-align:center;font-weight:800;font-size:1rem;">
-                ✓ CARTE / LICENCE AUTHENTIQUE &amp; ACTIVE
+                ✓ ${isSvcVerify ? 'CARTE DE SERVICE OFFICIELLE AUTHENTIQUE &amp; ACTIVE' : 'LICENCE FÉDÉRALE ATHLÈTE AUTHENTIQUE &amp; ACTIVE'}
               </div>
               <div style="display:flex;gap:14px;align-items:center;margin-bottom:14px;">
                 ${info.photo_url ? `<img src="${esc(info.photo_url)}" class="avatar" />` : `<div class="avatar">FC</div>`}
@@ -1832,7 +1844,7 @@ window.ViewsCore = {
       }
     }
 
-    const isOfficial = card.card_type === 'official_member';
+    const isOfficial = card.document_kind === 'service_card' || card.card_type === 'official_member';
     const isDirectionNational = !!card.is_direction_national || card.category === 'direction';
     const noExpiry = !!card.no_expiry || ['president', 'vice_president', 'secretaire_general'].includes(card.role);
     const canDownload = card.can_download_license !== false && card.card_visible !== false;
@@ -1842,31 +1854,35 @@ window.ViewsCore = {
     const ministryHeader = card.ministry_header || 'MINISTÈRE DES SPORTS ET LOISIRS';
     const cleanFunction = (card.function || card.sub_category || t('role_' + card.role))
       .replace(/\(Compte Privilégié\)/gi, '').replace(/Compte Privilégié/gi, '').trim();
-    const titleLabel = isOfficial ? 'CARTE OFFICIELLE DE MEMBRE' : 'LICENCE FÉDÉRALE ATHLÈTE';
-    const codeLabel = isOfficial ? 'Matricule Officiel' : 'N° Licence FECODAS';
+    const titleLabel = isOfficial ? '🪪 CARTE DE SERVICE OFFICIELLE' : '🏅 LICENCE FÉDÉRALE ATHLÈTE';
+    const subtitleLabel = isOfficial ? 'Administration • Staff • Direction FECODAS' : 'Athlète / Danseur • FECODAS — Affiliée WDSF';
+    const codeLabel = isOfficial ? 'Matricule de Service' : 'N° Licence FECODAS';
+    const barHeading = card.horizontal_bar_text || (isOfficial ? 'EN COURS' : 'DEMANDE EN COURS');
+    const barSub = isOfficial ? 'Carte de Service en attente de validation hiérarchique' : 'Paiement des frais de licence en attente';
+    const cardBgStyle = isOfficial
+      ? 'background:linear-gradient(135deg,#061742 0%,#0A2463 60%,#1E293B 100%);border:2.5px solid #E8A317;'
+      : 'background:linear-gradient(135deg,#0F2B6B 0%,#1D4ED8 55%,#0F766E 100%);border:2.5px solid #38BDF8;';
 
     container.innerHTML = `
-      ${fromCache ? `<div class="alert alert-warn">📴 Mode hors-ligne : affichage de votre carte enregistrée en mémoire locale du téléphone.</div>` : ''}
+      ${fromCache ? `<div class="alert alert-warn">📴 Mode hors-ligne : affichage de votre document enregistré en mémoire locale du téléphone.</div>` : ''}
       ${!canDownload ? `
         <div class="alert alert-danger" style="max-width:460px;margin:0 auto 14px;">
-          <b>🔒 ${isPaymentLocked ? 'Téléchargement de licence verrouillé — Paiement requis' : 'Carte en cours de validation — Visibilité bloquée'}</b><br/>
+          <b>🔒 ${isPaymentLocked ? 'Licence Athlète hachurée — Demande en cours (Paiement requis)' : 'Carte de Service hachurée — En cours de validation'}</b><br/>
           ${isPaymentLocked
-            ? 'Un danseur / artiste ne peut pas télécharger sa licence (PDF ou Image) tant que son dossier n\'est pas validé et son <b>paiement confirmé</b> par la Trésorerie FECODAS.'
-            : `<b>Statut actuel :</b> ${esc(stageLabel)}.<br/>La visibilité et le téléchargement de la carte ne sont débloqués qu'après validation finale par le <b>Président ou le Vice-Président</b> (ou l'<b>Admin Système</b> pour la Présidence).`}
+            ? 'Tant que les frais ne sont pas réglés, votre Licence reste hachurée (<b>DEMANDE EN COURS</b>). Après confirmation du paiement, vous la recevrez automatiquement via le moyen de contact fourni lors de votre inscription.'
+            : `<b>Statut actuel :</b> ${esc(stageLabel)}.<br/>Votre <b>Carte de Service</b> (Administration / Staff / Direction) doit être validée par la hiérarchie (<b>Président, Vice-Président, SG ou DTN</b>).`}
         </div>
       ` : ''}
 
       <div style="max-width:460px;margin:0 auto;">
-        <div class="license-visual" id="mobile-wallet-card" style="padding:20px;box-shadow:var(--shadow-lg);position:relative;overflow:hidden;">
-          ${!canDownload ? (isPaymentLocked || !isOfficial ? `
-            <div style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%) rotate(-28deg);width:150%;padding:13px 0;background:linear-gradient(90deg,rgba(153,27,27,0.96),rgba(214,40,57,0.97),rgba(153,27,27,0.96));border-top:3px solid #FDE68A;border-bottom:3px solid #FDE68A;text-align:center;z-index:12;box-shadow:0 6px 24px rgba(0,0,0,0.58);pointer-events:none;">
-              <span style="color:#FFFFFF;font-weight:900;font-size:1rem;letter-spacing:3px;text-transform:uppercase;white-space:nowrap;">EN COURS DE VALIDATION</span>
+        <div class="license-visual" id="mobile-wallet-card" style="padding:20px;box-shadow:var(--shadow-lg);position:relative;overflow:hidden;${cardBgStyle}">
+          ${!canDownload ? `
+            <div style="position:absolute;inset:0;background:repeating-linear-gradient(-45deg,rgba(255,255,255,0.07) 0px,rgba(255,255,255,0.07) 9px,rgba(153,27,27,0.24) 9px,rgba(153,27,27,0.24) 18px);z-index:11;pointer-events:none;"></div>
+            <div style="position:absolute;top:50%;left:0;right:0;transform:translateY(-50%);padding:13px 14px;background:linear-gradient(90deg,rgba(153,27,27,0.97),rgba(214,40,57,0.98),rgba(153,27,27,0.97));border-top:3px solid #FDE68A;border-bottom:3px solid #FDE68A;text-align:center;z-index:13;box-shadow:0 6px 26px rgba(0,0,0,0.6);pointer-events:none;">
+              <div style="color:#FFFFFF;font-weight:900;font-size:1.1rem;letter-spacing:3px;text-transform:uppercase;">${esc(barHeading)}</div>
+              <div style="color:#FDE68A;font-weight:700;font-size:0.7rem;margin-top:3px;">${esc(barSub)}</div>
             </div>
-          ` : `
-            <div style="position:absolute;top:0;bottom:0;left:50%;transform:translateX(-50%);width:56px;background:linear-gradient(180deg,rgba(214,40,57,0.95),rgba(153,27,27,0.97));border-left:2.5px solid #FDE68A;border-right:2.5px solid #FDE68A;display:flex;align-items:center;justify-content:center;z-index:12;box-shadow:0 0 24px rgba(0,0,0,0.55);pointer-events:none;">
-              <span style="writing-mode:vertical-rl;transform:rotate(180deg);color:#FFFFFF;font-weight:900;font-size:0.95rem;letter-spacing:3px;text-transform:uppercase;white-space:nowrap;">EN COURS DE VALIDATION</span>
-            </div>
-          `) : ''}
+          ` : ''}
           <div style="text-align:center;border-bottom:1px solid rgba(255,255,255,0.22);padding-bottom:8px;margin-bottom:10px;">
             <div style="font-size:0.7rem;color:#FDE68A;font-weight:800;letter-spacing:0.7px;">${esc(countryHeader)}</div>
             <div style="font-size:0.66rem;color:#FFFFFF;font-weight:700;letter-spacing:0.5px;margin-top:1px;">${esc(ministryHeader)}</div>
@@ -1875,12 +1891,12 @@ window.ViewsCore = {
             <div style="display:flex;align-items:center;gap:10px;">
               <img src="/static/icons/fecodas-logo.svg" style="width:36px;height:36px;border-radius:8px;" alt="FECODAS" />
               <div>
-                <div style="font-size:0.72rem;color:#FDE68A;font-weight:800;letter-spacing:0.6px;">${titleLabel}</div>
-                <div style="font-size:0.68rem;color:#CBD5E1;">FECODAS • Affiliée WDSF</div>
+                <div style="font-size:0.72rem;color:${isOfficial ? '#FDE68A' : '#7DD3FC'};font-weight:800;letter-spacing:0.6px;">${titleLabel}</div>
+                <div style="font-size:0.68rem;color:#CBD5E1;">${subtitleLabel}</div>
               </div>
             </div>
             <span class="badge ${canDownload ? 'badge-green' : 'badge-gold'}">
-              ${canDownload ? '✓ ACTIVE' : (isPaymentLocked ? '🔒 PAIEMENT REQUIS' : '⏳ EN COURS DE VALIDATION')}
+              ${canDownload ? '✓ ACTIVE' : (isPaymentLocked ? '⏳ DEMANDE EN COURS' : '⏳ EN COURS')}
             </span>
           </div>
 
@@ -1898,7 +1914,7 @@ window.ViewsCore = {
 
           <div style="background:rgba(255,255,255,0.1);border-radius:10px;padding:10px 12px;margin-top:14px;${!canDownload ? 'opacity:0.55;' : ''}">
             <div style="font-size:0.7rem;color:#CBD5E1;text-transform:uppercase;">${codeLabel}</div>
-            <div class="license-num" style="font-size:1.08rem;word-break:break-all;">${esc(canDownload ? card.card_code : (isPaymentLocked ? 'EN ATTENTE DE PAIEMENT' : 'EN COURS DE VALIDATION'))}</div>
+            <div class="license-num" style="font-size:1.08rem;word-break:break-all;">${esc(canDownload ? card.card_code : (isPaymentLocked ? 'DEMANDE EN COURS' : 'EN COURS'))}</div>
             ${card.official_matricule && card.license_number ? `<div style="font-size:0.76rem;color:#FDE68A;">Matricule : ${esc(card.official_matricule)}</div>` : ''}
             ${card.wdsf_license_id ? `<div style="font-size:0.76rem;color:#E2E8F0;">ID WDSF : ${esc(card.wdsf_license_id)}</div>` : ''}
           </div>
@@ -1914,7 +1930,7 @@ window.ViewsCore = {
                 ${(card.disciplines && card.disciplines.length) ? `<div><b>Disciplines :</b> ${esc(card.disciplines.join(', '))}</div>` : ''}
               `}
               ${!noExpiry && card.valid_until && canDownload ? `<div><b>Validité (1 an) :</b> jusqu'au ${fmtDate(card.valid_until)}</div>` : ''}
-              ${isOfficial && !isDirectionNational ? `<div><b>Validation :</b> ${canDownload ? '✓ Validée Présidence' : esc(stageLabel)}</div>` : ''}
+              ${isOfficial && !isDirectionNational ? `<div><b>Validation :</b> ${canDownload ? '✓ Validée Hiérarchie' : esc(stageLabel)}</div>` : ''}
             </div>
             <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
               <img src="/static/icons/fecodas-stamp-light.png" alt="Cachet Officiel FECODAS" style="width:78px;height:78px;object-fit:contain;opacity:${canDownload ? '0.92' : '0.3'};filter:drop-shadow(0 2px 4px rgba(0,0,0,0.35));" />
@@ -1935,24 +1951,24 @@ window.ViewsCore = {
 
         <div class="card" style="margin-top:14px;">
           ${canDownload ? `
-            <div class="card-title" style="margin-bottom:8px;">Emporter votre carte sur votre téléphone</div>
+            <div class="card-title" style="margin-bottom:8px;">${isOfficial ? 'Emporter votre Carte de Service sur votre téléphone' : 'Emporter votre Licence Athlète sur votre téléphone'}</div>
             <div class="card-subtitle" style="margin-bottom:12px;">
-              Votre carte est déjà sauvegardée en mémoire hors-ligne. Vous pouvez aussi l'enregistrer dans votre galerie photo ou en PDF :
+              ${isOfficial ? 'Votre Carte de Service Officielle' : 'Votre Licence Fédérale Athlète'} est sauvegardée en mémoire hors-ligne. Vous pouvez aussi l'enregistrer dans votre galerie photo ou en PDF :
             </div>
             <div style="display:flex;flex-direction:column;gap:8px;">
-              <button class="btn btn-primary btn-block" id="btn-save-card-png" type="button">📸 Enregistrer la Carte en Image (Galerie Mobile PNG)</button>
-              <a class="btn btn-gold btn-block" href="${API.downloadUrl(card.pdf_url)}" target="_blank">📄 Télécharger la Carte Officielle en PDF</a>
+              <button class="btn btn-primary btn-block" id="btn-save-card-png" type="button">📸 ${isOfficial ? 'Enregistrer la Carte de Service en Image (PNG)' : 'Enregistrer la Licence en Image (PNG)'}</button>
+              <a class="btn btn-gold btn-block" href="${API.downloadUrl(card.pdf_url)}" target="_blank">📄 ${isOfficial ? 'Télécharger Ma Carte de Service Officielle (PDF)' : 'Télécharger Ma Licence Officielle (PDF)'}</a>
               <a class="btn btn-outline btn-block" href="#/verify/${encodeURIComponent(card.card_code)}">🔍 Ouvrir la page publique de vérification QR</a>
             </div>
             <div class="alert" style="margin-top:12px;margin-bottom:0;font-size:0.78rem;">
               <b>Astuce Smartphone (Android / iPhone) :</b> Ajoutez ce site sur l'écran d'accueil de votre téléphone (<i>Installer l'application</i> dans Chrome ou <i>Partager → Sur l'écran d'accueil</i> dans Safari) pour ouvrir votre carte FECODAS en 1 clic même sans connexion internet !
             </div>
           ` : `
-            <div class="card-title" style="margin-bottom:8px;">🔒 ${isPaymentLocked ? 'Finalisez votre paiement pour débloquer votre licence' : 'Carte en cours de validation fédérale'}</div>
+            <div class="card-title" style="margin-bottom:8px;">🔒 ${isPaymentLocked ? 'Finalisez votre paiement pour débloquer votre licence' : 'Carte de Service en cours de validation'}</div>
             <div class="card-subtitle" style="margin-bottom:12px;">
               ${isPaymentLocked
-                ? 'Une fois votre demande validée et votre paiement confirmé (virement bancaire EquityBCDC ou Mobile Money), votre numéro officiel FCD, votre QR Code et le téléchargement PDF / Image seront immédiatement activés.'
-                : `Étape actuelle : <b>${esc(stageLabel)}</b>. Votre carte officielle deviendra visible et téléchargeable dès la validation finale du Président ou du Vice-Président.`}
+                ? 'Une fois votre demande validée et votre paiement confirmé (virement bancaire EquityBCDC ou Mobile Money), votre licence officielle vous sera envoyée via le moyen fourni lors de votre inscription et le téléchargement PDF / Image sera immédiatement activé.'
+                : `Étape actuelle : <b>${esc(stageLabel)}</b>. Votre Carte de Service officielle deviendra visible et téléchargeable dès la validation par la hiérarchie (Président, Vice-Président, SG ou DTN).`}
             </div>
             <div style="display:flex;flex-direction:column;gap:8px;">
               ${isPaymentLocked
@@ -1974,16 +1990,22 @@ window.ViewsCore = {
       const ctx = c.getContext('2d');
 
       const grad = ctx.createLinearGradient(0, 0, 960, 640);
-      grad.addColorStop(0, '#061742');
-      grad.addColorStop(0.65, '#0A2463');
-      grad.addColorStop(1, '#1E40AF');
+      if (isOfficial) {
+        grad.addColorStop(0, '#061742');
+        grad.addColorStop(0.65, '#0A2463');
+        grad.addColorStop(1, '#1E293B');
+      } else {
+        grad.addColorStop(0, '#0F2B6B');
+        grad.addColorStop(0.55, '#1D4ED8');
+        grad.addColorStop(1, '#0F766E');
+      }
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, 960, 640);
 
-      // Gold & red trim
-      ctx.fillStyle = '#E8A317';
+      // Distinct top trim: Gold + Red for Service Card vs Teal + Gold for Athlete License
+      ctx.fillStyle = isOfficial ? '#E8A317' : '#0D9488';
       ctx.fillRect(0, 0, 960, 14);
-      ctx.fillStyle = '#D62839';
+      ctx.fillStyle = isOfficial ? '#D62839' : '#E8A317';
       ctx.fillRect(0, 14, 960, 6);
 
       // Official DRC & Ministry Header
@@ -1994,12 +2016,12 @@ window.ViewsCore = {
       ctx.font = 'bold 17px Arial';
       ctx.fillText(ministryHeader, 44, 76);
 
-      ctx.fillStyle = '#FDE68A';
+      ctx.fillStyle = isOfficial ? '#FDE68A' : '#7DD3FC';
       ctx.font = 'bold 23px Arial';
-      ctx.fillText(titleLabel, 44, 114);
+      ctx.fillText(isOfficial ? 'CARTE DE SERVICE OFFICIELLE' : 'LICENCE FÉDÉRALE ATHLÈTE', 44, 114);
       ctx.fillStyle = '#CBD5E1';
       ctx.font = '17px Arial';
-      ctx.fillText('FECODAS — Fédération Congolaise de Danses Sportives (WDSF)', 44, 140);
+      ctx.fillText(isOfficial ? 'Administration • Staff • Direction — FECODAS' : 'Athlète / Danseur — FECODAS (Affiliée WDSF)', 44, 140);
 
       ctx.fillStyle = '#FFFFFF';
       ctx.font = 'bold 38px Arial';
@@ -2047,10 +2069,11 @@ window.ViewsCore = {
       // Draw QR code + Official FECODAS Stamp
       const finishDownload = () => {
         const link = document.createElement('a');
-        link.download = `Carte_FECODAS_${card.card_code.replace(/\//g, '_')}.png`;
+        const prefix = isOfficial ? 'Carte_Service_FECODAS_' : 'Licence_FECODAS_';
+        link.download = `${prefix}${card.card_code.replace(/\//g, '_')}.png`;
         link.href = c.toDataURL('image/png');
         link.click();
-        showToast('Carte officielle avec cachet FECODAS enregistrée en PNG !', 'success');
+        showToast(isOfficial ? 'Carte de Service enregistrée en PNG !' : 'Licence Athlète enregistrée en PNG !', 'success');
       };
       const qrImg = new Image();
       qrImg.onload = () => {

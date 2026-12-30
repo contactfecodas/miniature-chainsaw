@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from sqlalchemy.orm import Session, joinedload
 
+from backend.config import settings
 from backend.database import get_db
 from backend.models import AuditLog, Event, EventRegistration, MemberProfile, User
 from backend.schemas import (
@@ -17,7 +18,7 @@ from backend.schemas import (
 from backend.security import get_current_user, require_roles, require_write_access
 from backend.seed import get_setting
 from backend.services.calendar_sync import export_events_to_ical, import_ical_bytes
-from backend.services.notifications import notify_member, send_email_notification
+from backend.services.notifications import notify_member, send_email_notification, send_whatsapp_notification
 from backend.services.pdf_generator import generate_calendar_pdf
 
 router = APIRouter(prefix="/api/events", tags=["Événements & Calendrier WDSF"])
@@ -174,7 +175,7 @@ def register_for_event(
         profile_id=profile.id,
         discipline_name=disc,
         category_division=payload.category_division,
-        status="inscrit",
+        status="en_attente",
         notes=payload.notes,
     )
     db.add(reg)
@@ -184,30 +185,40 @@ def register_for_event(
     notify_member(
         db,
         profile,
-        f"[FECODAS] Inscription confirmée : {ev.title}",
-        f"Bonjour {profile.first_name}, votre inscription à '{ev.title}' prévue le {date_str} à {ev.location} est enregistrée (Statut : Inscrit). Discipline : {disc or 'Générale'}.",
+        f"[FECODAS] Demande d'inscription compétition reçue : {ev.title}",
+        f"Bonjour {profile.first_name}, votre demande d'inscription à '{ev.title}' prévue le {date_str} à {ev.location} est enregistrée (Statut : En attente de validation par le Président, Vice-Président, SG ou DTN). Discipline : {disc or 'Générale'}.",
         related_entity=f"event_reg:{reg.id}",
     )
 
-    dt_email = get_setting(db, "technical_director_email", "")
-    if dt_email:
-        send_email_notification(
-            db,
-            dt_email,
-            f"[FECODAS] Nouvelle inscription compétition — {ev.title}",
-            f"{profile.first_name} {profile.last_name} s'est inscrit(e) à '{ev.title}' (Date : {date_str}) en {disc or 'Générale'}.",
-            recipient_name="Directeur Technique",
-            related_entity=f"event_reg:{reg.id}",
-        )
+    # Alert the 4 authorized hierarchy roles: Président, Vice-Président, SG, and DTN
+    subj_h = f"[FECODAS] Validation inscription compétition requise — {profile.first_name} {profile.last_name} ({ev.title})"
+    body_h = (
+        f"Nouvelle demande d'inscription compétition en attente de validation (Président / Vice-Président / SG / DTN) :\n"
+        f"- Athlète : {profile.first_name} {profile.last_name}\n"
+        f"- Compétition : {ev.title} (Date : {date_str} • Lieu : {ev.location})\n"
+        f"- Discipline : {disc or 'Générale'}\n"
+        f"Validez ou refusez directement depuis le portail FECODAS."
+    )
+    hierarchy_contacts = [
+        ("Président", get_setting(db, "president_email", settings.PRESIDENT_EMAIL), get_setting(db, "president_phone", settings.PRESIDENT_PHONE)),
+        ("Vice-Président", get_setting(db, "vice_president_email", settings.VICE_PRESIDENT_EMAIL), get_setting(db, "vice_president_phone", settings.VICE_PRESIDENT_PHONE)),
+        ("Secrétaire Général", get_setting(db, "sg_email", settings.SG_EMAIL), get_setting(db, "sg_phone", settings.SG_PHONE)),
+        ("Directeur Technique National (DTN)", get_setting(db, "technical_director_email", settings.TECHNICAL_DIRECTOR_EMAIL), get_setting(db, "technical_director_phone", settings.TECHNICAL_DIRECTOR_PHONE)),
+    ]
+    for lbl, mail_addr, tel_addr in hierarchy_contacts:
+        if mail_addr:
+            send_email_notification(db, mail_addr, subj_h, body_h, recipient_name=lbl, related_entity=f"event_reg:{reg.id}")
+        if tel_addr:
+            send_whatsapp_notification(db, tel_addr, body_h, recipient_name=lbl, subject=subj_h, related_entity=f"event_reg:{reg.id}")
 
     db.add(AuditLog(
         actor_user_id=user.id,
         actor_name=f"{profile.first_name} {profile.last_name}",
         actor_role=user.role,
-        action="EVENT_REGISTERED",
+        action="EVENT_REGISTRATION_SUBMITTED",
         target_type="event_registration",
         target_id=str(reg.id),
-        details=f"Inscription à {ev.title} ({date_str}) — {disc or '—'}.",
+        details=f"Demande d'inscription à {ev.title} ({date_str}) — {disc or '—'} (statut=en_attente).",
         ip_address=request.client.host if request.client else None,
     ))
     db.commit()
@@ -260,14 +271,12 @@ def update_registration_status(
     payload: RegistrationStatusUpdateRequest,
     request: Request,
     user: User = Depends(require_roles(
-        "directeur_technique", "directeur_technique_adjoint",
-        "secretaire_general", "secretaire_general_adjoint",
-        "president", "vice_president",
-        "entraineur", "coach_national", "coach_adjoint",
+        "president", "vice_president", "secretaire_general", "directeur_technique",
         write_required=True, validator_required=True,
     )),
     db: Session = Depends(get_db),
 ):
+    """Competition registration validation strictly by Président, Vice-Président, SG, or DTN (and Admins)."""
     reg = (
         db.query(EventRegistration)
         .options(
@@ -288,7 +297,8 @@ def update_registration_status(
     reg.validated_at = datetime.now(timezone.utc)
 
     status_labels = {
-        "inscrit": "Inscrit",
+        "en_attente": "En attente de validation",
+        "inscrit": "Inscrit (Validé par la hiérarchie)",
         "preselectionne": "Présélectionné",
         "qualifie": "Qualifié",
         "forfait": "Forfait",

@@ -1,16 +1,16 @@
-const CACHE_NAME = 'fecodas-pwa-v26';
+const CACHE_NAME = 'fecodas-pwa-v28';
 const APP_SHELL = [
   '/',
   '/manifest.json',
-  '/static/css/styles.css?v=26',
+  '/static/css/styles.css?v=28',
   '/static/icons/fecodas-logo.svg',
   '/static/icons/fecodas-stamp.png',
   '/static/icons/fecodas-stamp-light.png',
-  '/static/js/i18n.js?v=26',
-  '/static/js/api.js?v=26',
-  '/static/js/views-core.js?v=26',
-  '/static/js/views-modules.js?v=26',
-  '/static/js/app.js?v=26'
+  '/static/js/i18n.js?v=28',
+  '/static/js/api.js?v=28',
+  '/static/js/views-core.js?v=28',
+  '/static/js/views-modules.js?v=28',
+  '/static/js/app.js?v=28'
 ];
 
 self.addEventListener('install', (event) => {

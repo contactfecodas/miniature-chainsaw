@@ -256,7 +256,7 @@ class EventRegistrationRequest(BaseModel):
 
 
 class RegistrationStatusUpdateRequest(BaseModel):
-    status: str = Field(..., pattern="^(inscrit|preselectionne|qualifie|forfait|refuse)$")
+    status: str = Field(..., pattern="^(en_attente|inscrit|preselectionne|qualifie|forfait|refuse)$")
     notes: Optional[str] = None
 
 

@@ -306,12 +306,14 @@ def test_cards_ministry_header_validity_rules_and_league_validation(client):
     assert "Ligue de Lubumbashi (Haut-Katanga)" in catalog["leagues"]
     assert "Artiste" in catalog["categories"]["danseur"]["sub_categories"]
 
-    # BEFORE PAYMENT: Dancer/Artiste CANNOT download license PDF or active QR -> oblique bar "EN COURS DE VALIDATION"!
+    # BEFORE PAYMENT: Dancer/Artiste CANNOT download license PDF or active QR -> hatched card + horizontal bar "DEMANDE EN COURS"!
     unpaid_card = client.get("/api/licenses/my-card", headers=h_dl).json()
     assert unpaid_card["can_download_license"] is False
     assert unpaid_card["payment_required"] is True
+    assert unpaid_card["hatched_card"] is True
+    assert unpaid_card["horizontal_bar_text"] == "DEMANDE EN COURS"
     assert unpaid_card["oblique_watermark"] is True
-    assert unpaid_card["card_code"] == "EN COURS DE VALIDATION"
+    assert unpaid_card["card_code"] == "DEMANDE EN COURS"
     assert unpaid_card["pdf_url"] is None
     assert unpaid_card["qr_data_uri"] is None
     assert unpaid_card["function"] == "Artiste"
@@ -516,10 +518,12 @@ def test_member_card_4_tier_hierarchy_and_visibility_lock(client):
     assert r_sga.status_code == 201
     sga_pid = r_sga.json()["profile"]["id"]
     h_sga = login(client, "sga@fecodas.cd", "SgaPass2026!")
-    # Card NOT visible before President/VP validates ("EN COURS DE VALIDATION" + 403 on PDF)!
+    # Card NOT visible before hierarchy validates -> hatched card + horizontal bar "EN COURS" + 403 on PDF!
     sga_card_before = client.get("/api/licenses/my-card", headers=h_sga).json()
     assert sga_card_before["card_visible"] is False
-    assert sga_card_before["card_code"] == "EN COURS DE VALIDATION"
+    assert sga_card_before["hatched_card"] is True
+    assert sga_card_before["horizontal_bar_text"] == "EN COURS"
+    assert sga_card_before["card_code"] == "EN COURS"
     assert client.get("/api/licenses/my-card/pdf", headers=h_sga).status_code == 403
     # SG cannot validate SG Adjoint card -> 403!
     assert client.post(f"/api/licenses/member/{sga_pid}/card-decision", headers=h_sg, json={"decision": "validate"}).status_code == 403
@@ -628,3 +632,96 @@ def test_admin_only_promote_ban_and_delete(client):
     # Admin permanently deletes user
     assert client.delete(f"/api/members/users/{tmp_uid}", headers=h_vp).status_code == 200
     assert client.post("/api/auth/login", json={"identifier": "temp.member@fecodas.cd", "password": "TempUser2026!"}).status_code == 401
+
+
+def test_competition_registration_validation_by_hierarchy_only(client):
+    h_pres = login(client, "spdservs@gmail.com", "Fecodas2026!")
+    h_vp = login(client, "tmateta.feco@gmail.com", "TheoPrivatePassword2026!")
+    h_sg = login(client, "fistondimoke@gmail.com", "SgOwnPassword2026!")
+    h_dt = login(client, "khevinnemakengo52@gmail.com", "DtOwnPassword2026!")
+    h_tr = login(client, "tresorier.real@fecodas.cd", "TresOwnPassword2026!")
+    h_d1 = login(client, "+243819112233", "Dancer1Password!")
+    h_d2 = login(client, "grace@danse.cd", "Dancer2Password!")
+
+    events = client.get("/api/events", headers=h_d1).json()
+    assert len(events) >= 1
+    ev_id = events[0]["id"]
+
+    # Athlete 1 registers -> starts in "en_attente" (NOT auto-approved!)
+    r_reg1 = client.post(f"/api/events/{ev_id}/register", headers=h_d1, json={
+        "discipline_name": "Break / Breaking",
+        "category_division": "Senior Solo",
+    })
+    assert r_reg1.status_code == 200
+    reg1_id = r_reg1.json()["id"]
+    assert r_reg1.json()["status"] == "en_attente"
+
+    # Non-hierarchy users (Dancer, Treasurer) CANNOT validate competition registrations -> 403!
+    assert client.put(f"/api/events/registrations/{reg1_id}/status", headers=h_d1, json={"status": "inscrit"}).status_code == 403
+    assert client.put(f"/api/events/registrations/{reg1_id}/status", headers=h_tr, json={"status": "inscrit"}).status_code == 403
+
+    # DTN sees the competition registration in their inbox with direct action_context and approves it!
+    outbox_dt = client.get("/api/messaging/outbox?limit=30", headers=h_dt).json()
+    ev_actions = [n for n in outbox_dt if n.get("action_context") and n["action_context"]["type"] == "event_reg" and n["action_context"]["target_id"] == reg1_id]
+    assert len(ev_actions) >= 1
+
+    r_ok_dt = client.put(f"/api/events/registrations/{reg1_id}/status", headers=h_dt, json={"status": "inscrit", "notes": "Validé par le DTN"})
+    assert r_ok_dt.status_code == 200 and r_ok_dt.json()["status"] == "inscrit"
+
+    # Athlete 2 registers -> SG or President or VP can validate / refuse!
+    r_reg2 = client.post(f"/api/events/{ev_id}/register", headers=h_d2, json={"discipline_name": "Salsa"})
+    assert r_reg2.status_code == 200 and r_reg2.json()["status"] == "en_attente"
+    reg2_id = r_reg2.json()["id"]
+    r_ref_sg = client.put(f"/api/events/registrations/{reg2_id}/status", headers=h_sg, json={"status": "refuse", "notes": "Licence saison non active"})
+    assert r_ref_sg.status_code == 200 and r_ref_sg.json()["status"] == "refuse"
+    r_ok_vp = client.put(f"/api/events/registrations/{reg2_id}/status", headers=h_vp, json={"status": "inscrit", "notes": "Revalidé par Vice-Président"})
+    assert r_ok_vp.status_code == 200 and r_ok_vp.json()["status"] == "inscrit"
+    r_ok_pres = client.put(f"/api/events/registrations/{reg2_id}/status", headers=h_pres, json={"status": "qualifie"})
+    assert r_ok_pres.status_code == 200 and r_ok_pres.json()["status"] == "qualifie"
+
+
+def test_strict_dissociation_service_card_vs_athlete_license(client):
+    h_pres = login(client, "spdservs@gmail.com", "Fecodas2026!")
+    h_vp = login(client, "tmateta.feco@gmail.com", "TheoPrivatePassword2026!")
+    h_sg = login(client, "fistondimoke@gmail.com", "SgOwnPassword2026!")
+    h_dt = login(client, "khevinnemakengo52@gmail.com", "DtOwnPassword2026!")
+    h_d1 = login(client, "+243819112233", "Dancer1Password!")
+
+    # 1. Administration, Staff, Présidence, Vice-Présidence -> EXCLUSIVELY Carte de Service (NEVER Athlete License!)
+    for hdrs in (h_pres, h_vp, h_sg, h_dt):
+        card = client.get("/api/licenses/my-card", headers=hdrs).json()
+        assert card["document_kind"] == "service_card"
+        assert card["document_title"] == "CARTE DE SERVICE OFFICIELLE"
+        assert card["license_number"] is None
+        # Cannot submit an athlete license request -> 400!
+        r_apply = client.post("/api/licenses/apply", headers=hdrs, json={
+            "season_year": 2026,
+            "request_national_license": True,
+            "request_international_license": False,
+            "response_channel": "email",
+        })
+        assert r_apply.status_code == 400
+
+    # PDF download for President/VP is Carte_Service_FECODAS_*.pdf
+    r_svc_pdf = client.get("/api/licenses/my-card/pdf", headers=h_vp)
+    assert r_svc_pdf.status_code == 200 and r_svc_pdf.content.startswith(b"%PDF")
+    assert "Carte_Service_FECODAS_" in r_svc_pdf.headers.get("content-disposition", "")
+
+    # 2. Athlètes / Danseurs -> EXCLUSIVELY Licence Fédérale Athlète (NEVER Carte de Service!)
+    d1_card = client.get("/api/licenses/my-card", headers=h_d1).json()
+    assert d1_card["document_kind"] == "athlete_license"
+    assert d1_card["document_title"] == "LICENCE FÉDÉRALE ATHLÈTE"
+    assert d1_card["official_matricule"] is None
+    assert d1_card["license_number"] is not None
+
+    r_lic_pdf = client.get("/api/licenses/my-card/pdf", headers=h_d1)
+    assert r_lic_pdf.status_code == 200 and r_lic_pdf.content.startswith(b"%PDF")
+    assert "Licence_FECODAS_" in r_lic_pdf.headers.get("content-disposition", "")
+
+    # 3. Public QR verification also strictly distinguishes both document kinds!
+    vp_card = client.get("/api/licenses/my-card", headers=h_vp).json()
+    v_svc = client.get(f"/api/licenses/verify/{urllib.parse.quote(vp_card['card_code'], safe='')}").json()
+    assert v_svc["valid"] is True and v_svc["document_kind"] == "service_card"
+
+    v_lic = client.get(f"/api/licenses/verify/{urllib.parse.quote(d1_card['license_number'], safe='')}").json()
+    assert v_lic["valid"] is True and v_lic["document_kind"] == "athlete_license"

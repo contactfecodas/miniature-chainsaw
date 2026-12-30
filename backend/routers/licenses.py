@@ -253,12 +253,20 @@ def issue_license_after_payment(
         f"- Vérification QR Code : {verify_url}\n\n"
         f"Ouvrez l'onglet « Ma Carte Mobile » sur le portail FECODAS pour conserver votre licence hors-ligne sur votre téléphone et télécharger le PDF officiel."
     )
+    # Deliver license via the exact contact method the athlete provided at registration (Email, WhatsApp, or both)
+    delivery_channel = profile.notification_channel or app.response_channel or None
+    if delivery_channel == "both":
+        if not (profile.email or (profile.user and profile.user.email)):
+            delivery_channel = "whatsapp"
+        elif not (profile.whatsapp_number or profile.phone_primary or (profile.user and profile.user.phone)):
+            delivery_channel = "email"
+
     notify_member(
         db,
         profile,
         subject,
         body,
-        channel_override=app.response_channel or None,
+        channel_override=delivery_channel,
         action_url=verify_url,
         related_entity=f"license:{app.id}",
     )
@@ -370,6 +378,12 @@ def submit_license_application(
     )
     if not profile:
         raise HTTPException(status_code=404, detail="Profil introuvable.")
+
+    if user.role != "danseur" or profile.profile_category != "danseur":
+        raise HTTPException(
+            status_code=400,
+            detail="La demande de Licence est réservée exclusivement aux Athlètes / Danseurs. L'Administration, le Staff, la Présidence et la Vice-Présidence relèvent de la Carte de Service officielle.",
+        )
 
     if not profile.first_name or not profile.last_name:
         raise HTTPException(status_code=400, detail="Veuillez renseigner votre nom et prénom dans votre profil avant de soumettre.")
@@ -736,26 +750,26 @@ def _card_workflow_type(role: str, profile: MemberProfile) -> str:
 
 def _card_stage_label(wf_type: str, status: str) -> str:
     if status == "approved":
-        return "Carte validée & active"
+        return "Carte de Service validée & active"
     if status == "rejected":
         return "Demande refusée"
     if status == "revoked":
-        return "Carte invalidée / révoquée"
+        return "Carte de Service invalidée / révoquée"
     if wf_type == "presidency" or status == "pending_admin_systeme":
         return "En attente de validation par l'Admin Système"
     if wf_type == "sg_level" or status == "pending_presidency":
         return "En attente de validation par le Président ou le Vice-Président"
     if wf_type == "league_member":
         if status == "pending_card_step1":
-            return "Étape 1 : En attente Président de la Ligue"
+            return "Étape 1 : En attente Président de la Ligue / DTN"
         if status == "pending_card_step2":
-            return "Étape 2 : En attente SG National (+ avis Présidence)"
+            return "Étape 2 : En attente SG National / Présidence"
     if wf_type == "national_official":
         if status == "pending_card_step1":
-            return "Étape 1 : En attente SG ou SG Adjoint"
+            return "Étape 1 : En attente SG / SG Adjoint / DTN"
         if status == "pending_card_step2":
             return "Étape 2 : En attente Président ou Vice-Président"
-    return "En cours de validation"
+    return "En cours de validation hiérarchique"
 
 
 def _notify_both_presidents(db: Session, subject: str, body: str, related_entity: str, action_url: Optional[str] = None):
@@ -805,13 +819,13 @@ def validate_member_card_step1(
             if user.profile and user.profile.league_name and profile.league_name and user.profile.league_name != profile.league_name:
                 raise HTTPException(status_code=403, detail=f"Vous ne pouvez valider que les membres de votre ligue ({user.profile.league_name}).")
     else:
-        if not is_pres_or_vp and user.role not in ("secretaire_general", "secretaire_general_adjoint"):
-            raise HTTPException(status_code=403, detail="La 1ère validation de cette carte de membre appartient au Secrétaire Général (SG) ou au SG Adjoint.")
+        if not is_pres_or_vp and user.role not in ("secretaire_general", "secretaire_general_adjoint", "directeur_technique"):
+            raise HTTPException(status_code=403, detail="La 1ère validation de cette carte de service appartient au Secrétaire Général (SG), au SG Adjoint, au DTN ou à la Présidence.")
 
     now = datetime.now(timezone.utc)
     full_name = f"{profile.first_name} {profile.last_name}".strip()
     if payload.decision == "reject":
-        reason = (payload.comment or "Refusé à la 1ère étape de validation de la carte de membre.").strip()
+        reason = (payload.comment or "Refusé à la 1ère étape de validation de la carte de service.").strip()
         profile.card_validation_status = "rejected"
         profile.license_status = "rejected"
         profile.card_step1_by = user.id
@@ -819,8 +833,8 @@ def validate_member_card_step1(
         profile.card_step1_comment = reason
         notify_member(
             db, profile,
-            "[FECODAS] Refus de votre demande de carte de membre (Étape 1)",
-            f"Bonjour {profile.first_name}, votre demande de carte de membre a été refusée par {_actor_label(user)}.\nMotif : {reason}",
+            "[FECODAS] Refus de votre demande de carte de service (Étape 1)",
+            f"Bonjour {profile.first_name}, votre demande de carte de service a été refusée par {_actor_label(user)}.\nMotif : {reason}",
             related_entity=f"member_card:{profile.id}",
         )
         db.add(AuditLog(
@@ -1006,8 +1020,8 @@ def validate_member_card_step2(
 
     notify_member(
         db, profile,
-        "[FECODAS] Votre carte officielle de membre est validée et visible !",
-        f"Bonjour {profile.first_name}, votre carte officielle de membre FECODAS a été validée par {_actor_label(user)}. Elle est désormais visible et téléchargeable dans l'onglet « Ma Carte Mobile ».",
+        "[FECODAS] Votre Carte de Service officielle est validée et visible !",
+        f"Bonjour {profile.first_name}, votre Carte de Service officielle FECODAS a été validée par {_actor_label(user)}. Elle est désormais visible et téléchargeable dans l'onglet « Ma Carte Mobile ».",
         related_entity=f"member_card:{profile.id}",
     )
     db.add(AuditLog(
@@ -1096,22 +1110,22 @@ def validate_or_invalidate_member_card(
         if target_role != "danseur":
             ensure_official_matricule(db, profile)
         action = "MEMBER_CARD_VALIDATED"
-        msg = f"Bonjour {profile.first_name}, votre carte officielle de membre FECODAS a été VALIDÉE par {_actor_label(user)}. {payload.comment or ''}".strip()
-        subj = "[FECODAS] Validation de votre carte de membre"
+        msg = f"Bonjour {profile.first_name}, votre Carte de Service officielle FECODAS a été VALIDÉE par {_actor_label(user)}. {payload.comment or ''}".strip()
+        subj = "[FECODAS] Validation de votre Carte de Service"
     elif payload.decision == "refuse":
-        reason = (payload.comment or "Demande de carte non conforme.").strip()
+        reason = (payload.comment or "Demande de carte de service non conforme.").strip()
         profile.license_status = "rejected"
         profile.card_validation_status = "rejected"
         action = "MEMBER_CARD_REFUSED"
-        msg = f"Bonjour {profile.first_name}, votre demande de carte de membre FECODAS a été REFUSÉE par {_actor_label(user)}.\nMotif du refus : {reason}"
-        subj = "[FECODAS] Refus de votre demande de carte de membre — Motif"
+        msg = f"Bonjour {profile.first_name}, votre demande de Carte de Service FECODAS a été REFUSÉE par {_actor_label(user)}.\nMotif du refus : {reason}"
+        subj = "[FECODAS] Refus de votre demande de Carte de Service — Motif"
     else:
         reason = (payload.comment or "Décision fédérale").strip()
         profile.license_status = "revoked"
         profile.card_validation_status = "revoked"
         action = "MEMBER_CARD_INVALIDATED"
-        msg = f"Bonjour {profile.first_name}, votre carte de membre FECODAS a été INVALIDÉE / SUSPENDUE par {_actor_label(user)}.\nMotif : {reason}"
-        subj = "[FECODAS] Invalidation de votre carte de membre"
+        msg = f"Bonjour {profile.first_name}, votre Carte de Service FECODAS a été INVALIDÉE / SUSPENDUE par {_actor_label(user)}.\nMotif : {reason}"
+        subj = "[FECODAS] Invalidation de votre Carte de Service"
 
     notify_member(
         db, profile,
@@ -1349,14 +1363,18 @@ def get_my_mobile_card(user: User = Depends(get_current_user), db: Session = Dep
 
     can_download, _ = _dancer_payment_cleared(db, user, profile)
     wf_type = _card_workflow_type(user.role, profile)
-    is_athlete = wf_type == "athlete"
+    is_service_card = (user.role != "danseur") or (profile.profile_category != "danseur")
+    is_athlete = not is_service_card
     stage_label = (
         "Paiement requis pour activer la licence"
         if (is_athlete and not can_download)
         else _card_stage_label(wf_type, profile.card_validation_status)
     )
 
-    card_code = profile.license_number or profile.official_matricule or f"FCD-MEM-{profile.id:04d}"
+    if is_service_card:
+        card_code = profile.official_matricule or f"FCD-MAT-{profile.id:04d}"
+    else:
+        card_code = profile.license_number or f"FCD-LIC-{profile.id:04d}"
     encoded = urllib.parse.quote(card_code, safe="")
     verify_url = f"{settings.APP_BASE_URL}/#/verify/{encoded}"
 
@@ -1378,7 +1396,9 @@ def get_my_mobile_card(user: User = Depends(get_current_user), db: Session = Dep
     return {
         "country_header": "RÉPUBLIQUE DÉMOCRATIQUE DU CONGO",
         "ministry_header": "MINISTÈRE DES SPORTS ET LOISIRS",
-        "card_type": "official_member" if profile.profile_category != "danseur" else "athlete_license",
+        "document_kind": "service_card" if is_service_card else "athlete_license",
+        "document_title": "CARTE DE SERVICE OFFICIELLE" if is_service_card else "LICENCE FÉDÉRALE ATHLÈTE",
+        "card_type": "official_member" if is_service_card else "athlete_license",
         "is_direction_national": is_direction,
         "no_expiry": no_expiry,
         "card_visible": can_download,
@@ -1387,10 +1407,12 @@ def get_my_mobile_card(user: User = Depends(get_current_user), db: Session = Dep
         "card_validation_status": profile.card_validation_status,
         "card_workflow_type": wf_type,
         "card_validation_stage_label": stage_label,
+        "hatched_card": not can_download,
+        "horizontal_bar_text": None if can_download else ("DEMANDE EN COURS" if is_athlete else "EN COURS"),
         "oblique_watermark": is_athlete and (not can_download),
-        "card_code": card_code if can_download else "EN COURS DE VALIDATION",
-        "license_number": profile.license_number if can_download else None,
-        "official_matricule": profile.official_matricule if can_download else None,
+        "card_code": card_code if can_download else ("DEMANDE EN COURS" if is_athlete else "EN COURS"),
+        "license_number": (profile.license_number if can_download else None) if is_athlete else None,
+        "official_matricule": (profile.official_matricule if can_download else None) if is_service_card else None,
         "license_status": profile.license_status,
         "validator_approved": bool(user.validator_approved or user.role in ("president", "vice_president", "admin_systeme")),
         "full_name": f"{profile.first_name} {profile.last_name}".strip(),
@@ -1428,11 +1450,28 @@ def download_my_mobile_card_pdf(user: User = Depends(get_current_user), db: Sess
         raise HTTPException(status_code=404, detail="Profil introuvable.")
 
     can_download, approved_app = _dancer_payment_cleared(db, user, profile)
+    is_service_card = (user.role != "danseur") or (profile.profile_category != "danseur")
     if not can_download:
         raise HTTPException(
             status_code=403,
-            detail="Téléchargement bloqué : vous ne pouvez télécharger votre licence qu'après validation et confirmation de votre paiement.",
+            detail=(
+                "Téléchargement bloqué : votre Carte de Service doit d'abord être validée par la hiérarchie (Président, Vice-Président, SG ou DTN)."
+                if is_service_card
+                else "Téléchargement bloqué : vous ne pouvez télécharger votre Licence qu'après validation et confirmation de votre paiement."
+            ),
         )
+
+    # STRICT DISSOCIATION:
+    # - Administration, Staff, Présidence, Vice-Présidence -> ALWAYS Carte de Service PDF
+    # - Athlètes / Danseurs -> ALWAYS Licence Fédérale PDF
+    if is_service_card:
+        card_code = profile.official_matricule or f"FCD-MAT-{profile.id:04d}"
+        encoded = urllib.parse.quote(card_code, safe="")
+        verify_url = f"{settings.APP_BASE_URL}/#/verify/{encoded}"
+        fname = generate_member_card_pdf(profile, verify_url, card_code)
+        filepath = GENERATED_PDFS_DIR / fname
+        safe_name = card_code.replace("/", "_")
+        return FileResponse(str(filepath), media_type="application/pdf", filename=f"Carte_Service_FECODAS_{safe_name}.pdf")
 
     if approved_app and approved_app.license_number:
         encoded = urllib.parse.quote(approved_app.license_number, safe="")
@@ -1444,13 +1483,7 @@ def download_my_mobile_card_pdf(user: User = Depends(get_current_user), db: Sess
         safe_name = approved_app.license_number.replace("/", "_")
         return FileResponse(str(filepath), media_type="application/pdf", filename=f"Licence_FECODAS_{safe_name}.pdf")
 
-    card_code = profile.official_matricule or profile.license_number or f"FCD-MEM-{profile.id:04d}"
-    encoded = urllib.parse.quote(card_code, safe="")
-    verify_url = f"{settings.APP_BASE_URL}/#/verify/{encoded}"
-    fname = generate_member_card_pdf(profile, verify_url, card_code)
-    filepath = GENERATED_PDFS_DIR / fname
-    safe_name = card_code.replace("/", "_")
-    return FileResponse(str(filepath), media_type="application/pdf", filename=f"Carte_Membre_FECODAS_{safe_name}.pdf")
+    raise HTTPException(status_code=403, detail="Licence athlète non encore émise.")
 
 
 @router.get("/{app_id}/pdf")
@@ -1512,17 +1545,20 @@ def verify_license_public(license_number: str, db: Session = Depends(get_db)):
     )
     is_direction = profile.profile_category == "direction"
     role_val = profile.user.role if profile.user else "danseur"
+    is_service_card = (role_val != "danseur") or (profile.profile_category != "danseur")
     no_expiry = role_val in ("president", "vice_president", "secretaire_general")
     clean_func = (profile.federation_function or profile.sub_category or role_val.replace("_", " ").title()).replace("(Compte Privilégié)", "").strip()
 
     return {
         "valid": is_valid,
+        "document_kind": "service_card" if is_service_card else "athlete_license",
+        "document_title": "CARTE DE SERVICE OFFICIELLE" if is_service_card else "LICENCE FÉDÉRALE ATHLÈTE",
         "country_header": "RÉPUBLIQUE DÉMOCRATIQUE DU CONGO",
         "ministry_header": "MINISTÈRE DES SPORTS ET LOISIRS",
         "is_direction_national": is_direction,
         "no_expiry": no_expiry,
-        "license_number": profile.license_number or profile.official_matricule,
-        "official_matricule": profile.official_matricule,
+        "license_number": (profile.official_matricule or profile.license_number) if is_service_card else (profile.license_number or profile.official_matricule),
+        "official_matricule": profile.official_matricule if is_service_card else None,
         "validator_approved": bool(profile.user and (profile.user.validator_approved or profile.user.role in ("president", "vice_president"))),
         "status": "ACTIVE" if is_valid else ("INVALIDÉE / RÉVOQUÉE" if profile.license_status == "revoked" else "EXPIRÉE / INACTIVE"),
         "full_name": f"{profile.first_name} {profile.last_name}".strip(),

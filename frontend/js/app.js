@@ -94,18 +94,33 @@ async function renderApp() {
   const route = hash || 'dashboard';
   window.AppState.currentRoute = route;
   const { user, profile, permissions } = window.AppState.session;
+  const isServiceCardHolder = profile
+    ? (profile.profile_category !== 'danseur' || user.role !== 'danseur')
+    : (user.role !== 'danseur');
 
   const navItems = [
-    { id: 'dashboard', icon: '🏠', label: t('nav_dashboard'), show: true },
-    { id: 'card', icon: '📱', label: t('nav_card'), show: true },
-    { id: 'profile', icon: '🪪', label: t('nav_profile'), show: true },
-    { id: 'licenses', icon: '🏅', label: t('nav_licenses'), show: true },
-    { id: 'events', icon: '📅', label: t('nav_events'), show: true },
-    { id: 'finance', icon: '💳', label: t('nav_finance'), show: !!permissions.can_view_finance },
-    { id: 'registry', icon: '📖', label: t('nav_registry'), show: permissions.can_view_registry },
-    { id: 'members', icon: '👥', label: t('nav_members'), show: permissions.can_view_members },
-    { id: 'messaging', icon: '💬', label: t('nav_messaging'), show: true },
-    { id: 'admin', icon: '⚙️', label: t('nav_admin'), show: permissions.can_view_audit || permissions.can_admin }
+    { id: 'dashboard', icon: '🏠', label: t('nav_dashboard'), mobileLabel: 'Accueil', show: true },
+    {
+      id: 'card',
+      icon: isServiceCardHolder ? '🪪' : '🏅',
+      label: isServiceCardHolder ? t('nav_card_service') : t('nav_card_license'),
+      mobileLabel: isServiceCardHolder ? 'Service' : 'Licence',
+      show: true
+    },
+    { id: 'profile', icon: '👤', label: t('nav_profile'), mobileLabel: 'Profil', show: true },
+    {
+      id: 'licenses',
+      icon: isServiceCardHolder ? '📋' : '📝',
+      label: isServiceCardHolder ? t('nav_licenses') : t('nav_licenses_athlete'),
+      mobileLabel: isServiceCardHolder ? 'Validations' : 'Demande',
+      show: true
+    },
+    { id: 'events', icon: '📅', label: t('nav_events'), mobileLabel: 'Compétitions', show: true },
+    { id: 'finance', icon: '💳', label: t('nav_finance'), mobileLabel: 'Trésorerie', show: !!permissions.can_view_finance },
+    { id: 'registry', icon: '📖', label: t('nav_registry'), mobileLabel: 'Registre', show: permissions.can_view_registry },
+    { id: 'members', icon: '👥', label: t('nav_members'), mobileLabel: 'Membres', show: permissions.can_view_members },
+    { id: 'messaging', icon: '💬', label: t('nav_messaging'), mobileLabel: 'Messages', show: true },
+    { id: 'admin', icon: '⚙️', label: t('nav_admin'), mobileLabel: 'Admin', show: permissions.can_view_audit || permissions.can_admin }
   ].filter((i) => i.show);
 
   const activeItem = navItems.find((i) => i.id === route) || navItems[0];
@@ -184,7 +199,7 @@ async function renderApp() {
       ${navItems.slice(0, 4).map((item) => `
         <button class="${item.id === activeItem.id ? 'active' : ''}" onclick="navigate('${item.id}')">
           <span class="m-ico">${item.icon}</span>
-          <span>${esc(item.label.split(' ')[0])}</span>
+          <span>${esc(item.mobileLabel || item.label.split(' ')[0])}</span>
         </button>
       `).join('')}
       <button type="button" onclick="toggleMobileSidebar(true)">

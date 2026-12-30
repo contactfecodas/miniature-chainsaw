@@ -100,6 +100,7 @@ def serialize_user_session(user: User, db: Session) -> dict:
         "can_validate_president": is_write and (is_admin or user.role in ("president", "vice_president", "secretaire_general")) and is_validator_ok,
         "can_coach_review": can_val_licenses,
         "can_manage_events": is_write and (is_admin or user.role in ("secretaire_general", "secretaire_general_adjoint", "directeur_technique", "directeur_technique_adjoint", "president", "vice_president")),
+        "can_validate_competitions": is_write and is_validator_ok and (is_admin or user.role in ("president", "vice_president", "secretaire_general", "directeur_technique")),
         # Paiements & Trésorerie : Admin, Président, Vice-Président et Secrétaire Général (SG)
         "can_manage_finance": is_write and (is_admin or user.role in ("president", "vice_president")),
         "can_view_finance": is_admin or user.role in ("president", "vice_president", "secretaire_general"),
@@ -271,26 +272,26 @@ def register(payload: RegisterRequest, request: Request, db: Session = Depends(g
     vp_tel = get_setting(db, "vice_president_phone", settings.VICE_PRESIDENT_PHONE)
 
     if is_official_request:
-        # Notify candidate & alert BOTH President, Vice-President, and Step 1 validator (SG / League President)!
+        # Notify candidate & alert President, Vice-President, SG, and DTN (and League President if league member)!
         notify_member(
             db, profile,
-            "[FECODAS] Demande de carte de membre / compte officiel reçue",
-            f"Bonjour {profile.first_name}, votre demande d'inscription officielle ({req_role}) a bien été enregistrée. Votre carte est en cours de validation selon le circuit fédéral.",
+            "[FECODAS] Demande de Carte de Service / compte officiel reçue",
+            f"Bonjour {profile.first_name}, votre demande de Carte de Service ({req_role}) a bien été enregistrée. Elle suit le circuit de validation hiérarchique (Président, Vice-Président, SG ou DTN).",
             related_entity=f"account:{user.id}",
         )
-        subj = f"[FECODAS] Nouvelle demande de carte de membre — {profile.first_name} {profile.last_name} ({req_role})"
+        subj = f"[FECODAS] Nouvelle demande de Carte de Service — {profile.first_name} {profile.last_name} ({req_role})"
         msg = (
-            f"Une demande de carte de membre / compte officiel a été faite pour {profile.first_name} {profile.last_name} :\n"
+            f"Une demande de Carte de Service / compte officiel a été faite pour {profile.first_name} {profile.last_name} :\n"
             f"- Fonction demandée : {role_function_labels.get(req_role, req_role)} ({category})\n"
             f"- Ligue : {profile.league_name or 'Nationale'}\n"
             f"- Contact : {email or '—'} / {phone or '—'}\n"
-            f"Connectez-vous au portail FECODAS pour valider ou refuser cette demande."
+            f"Connectez-vous au portail FECODAS pour valider ou refuser cette Carte de Service."
         )
         for lbl, m_addr, p_addr in [("Président", pres_mail, pres_tel), ("Vice-Président", vp_mail, vp_tel)]:
             send_email_notification(db, m_addr, subj, msg, recipient_name=f"{lbl} FECODAS", related_entity=f"account:{user.id}")
             send_whatsapp_notification(db, p_addr, msg, recipient_name=f"{lbl} FECODAS", subject=subj, related_entity=f"account:{user.id}")
 
-        # Notify Step 1 validator for member cards (SG/SG Adjoint for national/league presidents, or Président de Ligue for league members)
+        # Notify Step 1 hierarchy validators (SG, DTN, or Président de Ligue for league members)
         is_league_sub_member = (req_role in ("secretaire_ligue", "dt_ligue", "entraineur", "coach_adjoint")) or (
             bool(profile.league_name) and req_role != "president_ligue" and "kinshasa" not in (profile.league_name or "").lower()
         )
@@ -305,15 +306,19 @@ def register(payload: RegisterRequest, request: Request, db: Session = Depends(g
                     if lp.profile:
                         notify_member(
                             db, lp.profile,
-                            f"[FECODAS] 1ère validation carte de ligue requise — {profile.first_name} {profile.last_name}",
+                            f"[FECODAS] 1ère validation Carte de Service (Ligue) requise — {profile.first_name} {profile.last_name}",
                             msg,
                             related_entity=f"member_card:{profile.id}",
                         )
             else:
                 sg_mail = get_setting(db, "sg_email", settings.SG_EMAIL)
                 sg_tel = get_setting(db, "sg_phone", settings.SG_PHONE)
-                send_email_notification(db, sg_mail, f"[FECODAS] 1ère validation carte membre (SG) — {profile.first_name} {profile.last_name}", msg, recipient_name="Secrétaire Général FECODAS", related_entity=f"member_card:{profile.id}")
+                dt_mail = get_setting(db, "technical_director_email", settings.TECHNICAL_DIRECTOR_EMAIL)
+                dt_tel = get_setting(db, "technical_director_phone", settings.TECHNICAL_DIRECTOR_PHONE)
+                send_email_notification(db, sg_mail, f"[FECODAS] Validation Carte de Service (SG) — {profile.first_name} {profile.last_name}", msg, recipient_name="Secrétaire Général FECODAS", related_entity=f"member_card:{profile.id}")
                 send_whatsapp_notification(db, sg_tel, msg, recipient_name="Secrétaire Général FECODAS", subject=subj, related_entity=f"member_card:{profile.id}")
+                send_email_notification(db, dt_mail, f"[FECODAS] Validation Carte de Service (DTN) — {profile.first_name} {profile.last_name}", msg, recipient_name="Directeur Technique National (DTN)", related_entity=f"member_card:{profile.id}")
+                send_whatsapp_notification(db, dt_tel, msg, recipient_name="Directeur Technique National (DTN)", subject=subj, related_entity=f"member_card:{profile.id}")
     else:
         notify_member(
             db, profile,

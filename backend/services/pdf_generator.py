@@ -63,13 +63,13 @@ def generate_license_pdf(profile, application, verify_url: str) -> str:
     c = canvas.Canvas(str(filepath), pagesize=A4)
     w, h = A4
 
-    # Top institutional banner (RDC + Ministère des Sports et Loisirs + FECODAS/WDSF)
-    c.setFillColor(NAVY)
+    # Top banner — Distinct DanceSport Athlete License styling (Royal Blue + Teal Sport Trim + Gold)
+    c.setFillColor(ROYAL)
     c.rect(0, h - 46 * mm, w, 46 * mm, fill=1, stroke=0)
+    c.setFillColor(colors.HexColor("#0D9488"))
+    c.rect(0, h - 48.5 * mm, w, 2.5 * mm, fill=1, stroke=0)
     c.setFillColor(GOLD)
-    c.rect(0, h - 48 * mm, w, 2.5 * mm, fill=1, stroke=0)
-    c.setFillColor(RED)
-    c.rect(0, h - 49.5 * mm, w, 1.5 * mm, fill=1, stroke=0)
+    c.rect(0, h - 50 * mm, w, 1.5 * mm, fill=1, stroke=0)
 
     c.setFillColor(GOLD)
     c.setFont("Helvetica-Bold", 9)
@@ -82,17 +82,17 @@ def generate_license_pdf(profile, application, verify_url: str) -> str:
 
     c.setFillColor(colors.white)
     c.setFont("Helvetica-Bold", 13)
-    c.drawRightString(w - 20 * mm, h - 22 * mm, f"LICENCE OFFICIELLE {application.season_year}")
+    c.drawRightString(w - 20 * mm, h - 22 * mm, f"LICENCE FÉDÉRALE ATHLÈTE {application.season_year}")
     c.setFont("Helvetica-Bold", 11)
     c.setFillColor(GOLD)
     c.drawRightString(w - 20 * mm, h - 31 * mm, f"N° {application.license_number}")
 
-    # Card frame
+    # Card frame (Distinct Athlete Sport Border)
     card_top = h - 58 * mm
     card_h = 128 * mm
-    c.setFillColor(LIGHT_BG)
-    c.setStrokeColor(NAVY)
-    c.setLineWidth(1.2)
+    c.setFillColor(colors.HexColor("#F0FDFA"))
+    c.setStrokeColor(ROYAL)
+    c.setLineWidth(1.5)
     c.roundRect(18 * mm, card_top - card_h, w - 36 * mm, card_h, 5 * mm, fill=1, stroke=1)
 
     # Photo box
@@ -198,10 +198,10 @@ def generate_license_pdf(profile, application, verify_url: str) -> str:
 
     # Status pill + Official FECODAS Stamp inside the license card
     c.setFillColor(GREEN)
-    c.roundRect(info_x, card_top - card_h + 12 * mm, 52 * mm, 8.5 * mm, 2 * mm, fill=1, stroke=0)
+    c.roundRect(info_x, card_top - card_h + 12 * mm, 58 * mm, 8.5 * mm, 2 * mm, fill=1, stroke=0)
     c.setFillColor(colors.white)
-    c.setFont("Helvetica-Bold", 9.5)
-    c.drawCentredString(info_x + 26 * mm, card_top - card_h + 15 * mm, "LICENCE ACTIVE & VALIDE")
+    c.setFont("Helvetica-Bold", 9)
+    c.drawCentredString(info_x + 29 * mm, card_top - card_h + 15 * mm, "LICENCE ATHLÈTE ACTIVE & VALIDE")
 
     # Official circular FECODAS stamp (bottom-right of license card)
     _draw_fecodas_stamp(c, w - 58 * mm, card_top - card_h + 6 * mm, size_mm=34)
@@ -260,20 +260,21 @@ def generate_license_pdf(profile, application, verify_url: str) -> str:
 
 
 def generate_member_card_pdf(profile, verify_url: str, card_code: str) -> str:
-    """Generates an official FECODAS Member / Official Card PDF with Matricule & QR Code."""
+    """Generates an official FECODAS Carte de Service PDF (Administration, Staff, Présidence, Vice-Présidence) with Matricule & QR Code."""
     safe_code = str(card_code).replace("/", "_").replace(" ", "_")
-    filename = f"carte_membre_{safe_code}.pdf"
+    filename = f"carte_service_{safe_code}.pdf"
     filepath = GENERATED_PDFS_DIR / filename
 
     c = canvas.Canvas(str(filepath), pagesize=A4)
     w, h = A4
 
-    c.setFillColor(NAVY)
+    # Deep Presidential Navy + Gold + Crimson institutional header (distinct from Athlete License)
+    c.setFillColor(colors.HexColor("#061742"))
     c.rect(0, h - 46 * mm, w, 46 * mm, fill=1, stroke=0)
     c.setFillColor(GOLD)
-    c.rect(0, h - 48 * mm, w, 2.5 * mm, fill=1, stroke=0)
+    c.rect(0, h - 48.5 * mm, w, 2.5 * mm, fill=1, stroke=0)
     c.setFillColor(RED)
-    c.rect(0, h - 49.5 * mm, w, 1.5 * mm, fill=1, stroke=0)
+    c.rect(0, h - 50 * mm, w, 1.5 * mm, fill=1, stroke=0)
 
     c.setFillColor(GOLD)
     c.setFont("Helvetica-Bold", 9)
@@ -282,18 +283,18 @@ def generate_member_card_pdf(profile, verify_url: str, card_code: str) -> str:
     c.setFont("Helvetica-Bold", 19)
     c.drawString(20 * mm, h - 22 * mm, "FECODAS")
     c.setFont("Helvetica", 10)
-    c.drawString(20 * mm, h - 29 * mm, "Fédération Congolaise de Danses Sportives — Affiliée WDSF")
+    c.drawString(20 * mm, h - 29 * mm, "Administration • Staff • Direction — Fédération Congolaise de Danses Sportives")
     c.setFillColor(GOLD)
     c.setFont("Helvetica-Bold", 13)
-    c.drawRightString(w - 20 * mm, h - 22 * mm, "CARTE OFFICIELLE DE MEMBRE")
+    c.drawRightString(w - 20 * mm, h - 22 * mm, "CARTE DE SERVICE OFFICIELLE")
     c.setFont("Helvetica-Bold", 11)
     c.drawRightString(w - 20 * mm, h - 31 * mm, f"MATRICULE : {card_code}")
 
     card_top = h - 60 * mm
     card_h = 118 * mm
-    c.setFillColor(LIGHT_BG)
-    c.setStrokeColor(NAVY)
-    c.setLineWidth(1.2)
+    c.setFillColor(colors.HexColor("#FFFDF7"))
+    c.setStrokeColor(GOLD)
+    c.setLineWidth(2.0)
     c.roundRect(18 * mm, card_top - card_h, w - 36 * mm, card_h, 5 * mm, fill=1, stroke=1)
 
     photo_x, photo_y, photo_w, photo_h = 25 * mm, card_top - 52 * mm, 38 * mm, 44 * mm
@@ -372,7 +373,14 @@ def generate_member_card_pdf(profile, verify_url: str, card_code: str) -> str:
     c.setFont("Helvetica", 7.5)
     c.drawCentredString(photo_x + 19 * mm, card_top - card_h + 10 * mm, "QR de vérification FECODAS")
 
-    # Official circular FECODAS stamp on member card (bottom-right inside card)
+    # Official status pill for Carte de Service
+    c.setFillColor(NAVY)
+    c.roundRect(info_x, card_top - card_h + 12 * mm, 64 * mm, 8.5 * mm, 2 * mm, fill=1, stroke=0)
+    c.setFillColor(GOLD)
+    c.setFont("Helvetica-Bold", 8.8)
+    c.drawCentredString(info_x + 32 * mm, card_top - card_h + 15 * mm, "CARTE DE SERVICE OFFICIELLE ACTIVE")
+
+    # Official circular FECODAS stamp on service card (bottom-right inside card)
     _draw_fecodas_stamp(c, w - 58 * mm, card_top - card_h + 8 * mm, size_mm=34)
 
     c.setFillColor(MUTED)

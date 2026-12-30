@@ -186,15 +186,21 @@ function statusBadge(st) {
     pending_dt: ['badge-blue', t('status_pending_dt')],
     pending_sg: ['badge-blue', t('status_pending_sg')],
     pending_president: ['badge-navy', t('status_pending_president')],
+    pending_card_step1: ['badge-gold', t('status_pending_card_step1')],
+    pending_card_step2: ['badge-navy', t('status_pending_card_step2')],
+    pending_presidency: ['badge-navy', t('status_pending_presidency')],
+    pending_admin_systeme: ['badge-navy', t('status_pending_admin_systeme')],
     rejected: ['badge-red', t('status_rejected')],
+    revoked: ['badge-red', t('status_revoked')],
     none: ['badge-gray', t('status_none')],
     confirmed: ['badge-green', 'Confirmé'],
     pending: ['badge-gold', 'En attente'],
-    inscrit: ['badge-blue', 'Inscrit'],
-    preselectionne: ['badge-gold', 'Présélectionné'],
-    qualifie: ['badge-green', 'Qualifié'],
-    forfait: ['badge-gray', 'Forfait'],
-    refuse: ['badge-red', 'Refusé']
+    en_attente: ['badge-gold', t('status_en_attente')],
+    inscrit: ['badge-green', t('status_inscrit')],
+    preselectionne: ['badge-gold', t('status_preselectionne')],
+    qualifie: ['badge-green', t('status_qualifie')],
+    forfait: ['badge-gray', t('status_forfait')],
+    refuse: ['badge-red', t('status_refuse')]
   };
   const pair = map[st] || ['badge-gray', st || '—'];
   return `<span class="badge ${pair[0]}">${esc(pair[1])}</span>`;
