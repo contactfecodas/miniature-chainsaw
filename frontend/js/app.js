@@ -85,10 +85,9 @@ async function renderApp() {
     { id: 'profile', icon: '🪪', label: t('nav_profile'), show: true },
     { id: 'licenses', icon: '🏅', label: t('nav_licenses'), show: true },
     { id: 'events', icon: '📅', label: t('nav_events'), show: true },
-    { id: 'finance', icon: '💳', label: t('nav_finance'), show: true },
+    { id: 'finance', icon: '💳', label: t('nav_finance'), show: !!permissions.is_admin },
     { id: 'registry', icon: '📖', label: t('nav_registry'), show: permissions.can_view_registry },
     { id: 'members', icon: '👥', label: t('nav_members'), show: permissions.can_view_members },
-    { id: 'rights', icon: '🔑', label: t('nav_rights'), show: permissions.can_manage_rights },
     { id: 'messaging', icon: '💬', label: t('nav_messaging'), show: true },
     { id: 'admin', icon: '⚙️', label: t('nav_admin'), show: permissions.can_view_audit || permissions.can_admin }
   ].filter((i) => i.show);
@@ -129,7 +128,11 @@ async function renderApp() {
         <div class="sidebar-footer">
           <div class="user-chip">
             <div class="user-chip-name">${esc(profile?.first_name || '')} ${esc(profile?.last_name || '')}</div>
-            <div class="user-chip-role">${esc(t('role_' + user.role))} ${user.access_mode === 'read_only' ? '• 🔒' : ''}</div>
+            <div class="user-chip-role">
+              ${esc(t('role_' + user.role))}
+              ${permissions.is_admin ? ' <span class="badge badge-gold" style="font-size:0.65rem;padding:1px 5px;margin-left:3px;">🛡️ Admin</span>' : ''}
+              ${user.access_mode === 'read_only' ? ' • 🔒' : ''}
+            </div>
           </div>
           <button class="btn btn-outline btn-sm btn-block" style="background:rgba(255,255,255,0.1);color:#FFF;border-color:rgba(255,255,255,0.2);" onclick="logout()">${esc(t('logout'))}</button>
         </div>
@@ -142,6 +145,7 @@ async function renderApp() {
             <div class="topbar-title">${activeItem.icon} ${esc(activeItem.label)}</div>
           </div>
           <div class="topbar-actions">
+            ${permissions.is_admin ? `<span class="badge badge-navy" style="border:1px solid var(--gold);color:#FDE68A;">🛡️ ADMINISTRATEUR</span>` : ''}
             ${user.access_mode === 'read_only' ? `<span class="badge badge-gold">🔒 ${esc(t('read_only_badge'))}</span>` : ''}
             <button id="btn-install-pwa" class="btn btn-gold btn-sm ${window.AppState.deferredInstallPrompt ? '' : 'hidden'}">📲 Installer l'App</button>
             <button class="btn btn-outline btn-sm" onclick="setLang('${window.FECODAS_I18N.lang === 'fr' ? 'en' : 'fr'}')">
@@ -181,10 +185,10 @@ async function renderApp() {
     case 'profile': return ViewsCore.renderProfile(content);
     case 'licenses': return ViewsCore.renderLicenses(content);
     case 'events': return ViewsModules.renderEvents(content, false);
-    case 'finance': return ViewsModules.renderFinance(content);
+    case 'finance': return permissions.is_admin ? ViewsModules.renderFinance(content) : ViewsCore.renderDashboard(content);
     case 'registry': return ViewsModules.renderRegistry(content);
     case 'members': return ViewsModules.renderMembers(content);
-    case 'rights': return ViewsModules.renderRightsManager(content);
+    case 'rights': return ViewsCore.renderLicenses(content, 'rights');
     case 'messaging': return ViewsModules.renderMessaging(content);
     case 'admin': return ViewsModules.renderAdmin(content);
     default: return ViewsCore.renderDashboard(content);

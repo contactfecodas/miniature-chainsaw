@@ -123,7 +123,7 @@ def seed_database(db: Session) -> None:
     direct_club = db.query(Club).filter(Club.is_federation_direct == True).first()
     init_pw = hash_password("Fecodas2026!")
 
-    def ensure_privileged_account(email, phone, role, sub_cat, first_name, last_name, function, matricule):
+    def ensure_privileged_account(email, phone, role, sub_cat, first_name, last_name, function, matricule, is_admin=False):
         existing = db.query(User).filter(User.email == email).first()
         if existing:
             return existing
@@ -133,6 +133,7 @@ def seed_database(db: Session) -> None:
             password_hash=init_pw,
             must_change_password=True,  # Each creates their own personal private password
             role=role,
+            is_admin=is_admin,
             access_mode="read_write",
             account_status="active",
             validator_approved=True,
@@ -169,13 +170,19 @@ def seed_database(db: Session) -> None:
     u_pres = ensure_privileged_account(
         settings.PRESIDENT_EMAIL, settings.PRESIDENT_PHONE, "president",
         "Président", "Guissy", "MUANGA",
-        "Président National", "FCD-MAT-0001",
+        "Président National", "FCD-MAT-0001", is_admin=False,
     )
-    ensure_privileged_account(
+    u_vp = ensure_privileged_account(
         settings.VICE_PRESIDENT_EMAIL, settings.VICE_PRESIDENT_PHONE, "vice_president",
         "Vice-Président", "Théo", "MATETA",
-        "Vice-Président National", "FCD-MAT-0002",
+        "Vice-Président National", "FCD-MAT-0002", is_admin=True,
     )
+
+    # Ensure Théo MATETA is ALWAYS Admin (and sync name if previously set to Toussaint)
+    if u_vp:
+        u_vp.is_admin = True
+        if u_vp.profile and u_vp.profile.first_name == "Toussaint":
+            u_vp.profile.first_name = "Théo"
 
     # Clean up any legacy "(Compte Privilégié)" text or club/city/validity on President/VP/SG accounts
     for top_u in db.query(User).filter(User.role.in_(["president", "vice_president", "secretaire_general"])).all():

@@ -33,18 +33,14 @@ Application Web & Mobile Progressive (PWA) complète pour la **Fédération Cong
 ```
 Puis ouvrez **http://127.0.0.1:8000** dans votre navigateur (et installez-la en PWA sur mobile/desktop).
 
-## Comptes de démonstration préchargés (Mot de passe : `Fecodas2026!`)
+## Comptes privilégiés fondateurs (mode production — aucun compte de test)
 
-| Rôle | Identifiant | Droits |
-|---|---|---|
-| Président (Admin) | `president@fecodas.cd` | Accès global, Validation Finale, RBAC, Paramètres |
-| Directeur Technique | `dt@fecodas.cd` | Validation Étape 1 Licences, Compétitions |
-| Secrétaire Général | `sg@fecodas.cd` | Administratif, Événements, Messagerie |
-| Trésorier Général | `tresorier@fecodas.cd` | Paiements, Dépenses, Exports comptables |
-| Entraîneur Club | `entraineur@fecodas.cd` | Danseurs Breaking de son club uniquement |
-| Observateur (Lecture seule) | `observateur@fecodas.cd` | Consultation uniquement (`read_only`) |
-| Danseur (Licencié) | `danseur@fecodas.cd` | Profil, Licence `FEC-2026-0006`, Compétitions |
-| Danseur (Tél uniquement) | `+243997773300` | Connexion téléphone sans email, WhatsApp |
+Seuls les deux comptes privilégiés de la Présidence sont pré-initialisés (chacun crée son propre mot de passe personnel via l'onglet **Créer MDP**). Tous les autres membres (SG, DT, DT Adjoint, Coachs, Trésorier, Juges, Interprètes, Staff Médical et Danseurs) créent eux-mêmes leur compte avec leur propre mot de passe via l'onglet **Inscription**.
+
+| Compte Privilégié | Nom | Email | WhatsApp | Matricule |
+|---|---|---|---|---|
+| **★ Président** | **Guissy MUANGA** | `spdservs@gmail.com` | `07 53 28 42 03` (`+33753284203`) | `FCD-MAT-0001` |
+| **★ Vice-Président** | **Théo MATETA** | `tmateta.feco@gmail.com` | `06 28 09 49 66` (`+33628094966`) | `FCD-MAT-0002` |
 
 ## Configuration Production (`.env`)
 

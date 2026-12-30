@@ -52,9 +52,10 @@ def _get_google_client_id(db: Session) -> str:
 def serialize_user_session(user: User, db: Session) -> dict:
     p = user.profile
     is_write = user.access_mode != "read_only"
+    is_admin = bool(getattr(user, "is_admin", False))
     is_sys_admin = user.role == "admin_systeme"
-    is_top_lead = user.role in ("president", "vice_president", "admin_systeme")
-    is_file_writer = is_write and user.role in ("president", "vice_president", "secretaire_general", "admin_systeme")
+    is_top_lead = is_admin or user.role in ("president", "vice_president", "admin_systeme")
+    is_file_writer = is_write and (is_admin or user.role in ("president", "vice_president", "secretaire_general", "admin_systeme"))
     can_val_licenses = is_write and (is_top_lead or bool(user.can_validate_licenses))
     can_val_cards = is_write and (
         is_top_lead
@@ -64,6 +65,7 @@ def serialize_user_session(user: User, db: Session) -> dict:
     is_validator_ok = is_top_lead or bool(user.validator_approved) or can_val_licenses or can_val_cards
 
     permissions = {
+        "is_admin": is_admin,
         "can_write": is_write,
         "is_sys_admin": is_sys_admin,
         "can_edit_members_file": is_file_writer,
@@ -74,7 +76,7 @@ def serialize_user_session(user: User, db: Session) -> dict:
         "can_validate_presidency_cards": is_write and is_sys_admin,
         "can_invalidate_licenses": can_val_licenses,
         "validator_approved": is_validator_ok,
-        "can_view_members": can_val_licenses or can_val_cards or user.role in (
+        "can_view_members": is_admin or can_val_licenses or can_val_cards or user.role in (
             "entraineur", "coach_national", "coach_adjoint",
             "directeur_technique", "directeur_technique_adjoint",
             "secretaire_general", "secretaire_general_adjoint",
@@ -82,7 +84,7 @@ def serialize_user_session(user: User, db: Session) -> dict:
             "tresorier", "president", "vice_president", "admin_systeme",
             "observateur", "staff_medical", "interprete", "juge", "staff_technique",
         ),
-        "can_view_registry": can_val_licenses or can_val_cards or user.role in (
+        "can_view_registry": is_admin or can_val_licenses or can_val_cards or user.role in (
             "president", "vice_president", "admin_systeme",
             "secretaire_general", "secretaire_general_adjoint",
             "directeur_technique", "directeur_technique_adjoint",
@@ -90,19 +92,20 @@ def serialize_user_session(user: User, db: Session) -> dict:
             "coach_national", "entraineur", "coach_adjoint",
         ),
         "can_validate_step1": can_val_licenses,
-        "can_validate_step2": is_write and is_validator_ok and user.role in ("president", "vice_president", "secretaire_general"),
-        "can_confirm_payment": is_write and is_validator_ok and user.role in ("tresorier", "president", "vice_president", "secretaire_general"),
+        "can_validate_step2": is_write and is_validator_ok and (is_admin or user.role in ("president", "vice_president", "secretaire_general")),
+        "can_confirm_payment": is_write and is_admin,
         "can_validate_coach": can_val_licenses,
         "can_validate_dt": can_val_licenses,
-        "can_validate_sg": is_write and is_validator_ok and user.role in ("secretaire_general", "president", "vice_president"),
-        "can_validate_president": is_write and user.role in ("president", "vice_president", "secretaire_general") and is_validator_ok,
+        "can_validate_sg": is_write and is_validator_ok and (is_admin or user.role in ("secretaire_general", "president", "vice_president")),
+        "can_validate_president": is_write and (is_admin or user.role in ("president", "vice_president", "secretaire_general")) and is_validator_ok,
         "can_coach_review": can_val_licenses,
-        "can_manage_events": is_write and user.role in ("secretaire_general", "secretaire_general_adjoint", "directeur_technique", "directeur_technique_adjoint", "president", "vice_president"),
-        "can_manage_finance": is_write and user.role in ("tresorier", "president", "vice_president"),
-        "can_view_finance": user.role in ("tresorier", "president", "vice_president", "secretaire_general", "secretaire_general_adjoint", "observateur"),
-        "can_send_messages": is_write and user.role in ("secretaire_general", "secretaire_general_adjoint", "directeur_technique", "directeur_technique_adjoint", "president", "vice_president", "entraineur", "coach_national"),
-        "can_admin": is_write and is_top_lead,
-        "can_view_audit": user.role in ("president", "vice_president", "secretaire_general", "secretaire_general_adjoint", "observateur"),
+        "can_manage_events": is_write and (is_admin or user.role in ("secretaire_general", "secretaire_general_adjoint", "directeur_technique", "directeur_technique_adjoint", "president", "vice_president")),
+        # Paiements & Trésorerie : STRICTEMENT réservés aux Administrateurs !
+        "can_manage_finance": is_write and is_admin,
+        "can_view_finance": is_admin,
+        "can_send_messages": is_write and (is_admin or user.role in ("secretaire_general", "secretaire_general_adjoint", "directeur_technique", "directeur_technique_adjoint", "president", "vice_president", "entraineur", "coach_national")),
+        "can_admin": is_write and is_admin,
+        "can_view_audit": is_admin or user.role in ("president", "vice_president", "secretaire_general", "secretaire_general_adjoint", "observateur"),
     }
     return {
         "user": {
@@ -110,6 +113,7 @@ def serialize_user_session(user: User, db: Session) -> dict:
             "email": user.email,
             "phone": user.phone,
             "role": user.role,
+            "is_admin": is_admin,
             "requested_role": user.requested_role,
             "account_status": user.account_status,
             "must_change_password": bool(user.must_change_password),

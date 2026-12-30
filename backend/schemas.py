@@ -180,6 +180,15 @@ class LicenseInvalidateRequest(BaseModel):
     comment: Optional[str] = None
 
 
+class AdminToggleRequest(BaseModel):
+    is_admin: bool
+
+
+class BanUserRequest(BaseModel):
+    banned: bool = True
+    reason: Optional[str] = None
+
+
 class ValidatorApprovalRequest(BaseModel):
     approved: bool = True
     role: Optional[str] = None

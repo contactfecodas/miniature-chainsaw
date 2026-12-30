@@ -265,12 +265,12 @@ window.ViewsCore = {
         </div>
         <form id="google-demo-form">
           <div class="form-group">
-            <label class="form-label">Adresse Google / Gmail *</label>
-            <input class="form-control" name="demo_email" type="email" required value="athlete.kinshasa@gmail.com" placeholder="prenom.nom@gmail.com" />
+            <label class="form-label">Votre adresse Google / Gmail *</label>
+            <input class="form-control" name="demo_email" type="email" required value="" placeholder="ex: tmateta.feco@gmail.com ou votre.nom@gmail.com" />
           </div>
           <div class="form-group">
-            <label class="form-label">Nom complet (pour création automatique si nouveau)</label>
-            <input class="form-control" name="demo_name" value="Patrick Kalala" />
+            <label class="form-label">Votre nom complet (uniquement si nouveau compte)</label>
+            <input class="form-control" name="demo_name" value="" placeholder="Prénom Nom" />
           </div>
           <button class="btn btn-primary btn-block" type="submit">Se connecter avec ce compte Google</button>
         </form>
@@ -610,6 +610,8 @@ window.ViewsCore = {
 
       const myOwnApproved = myApps.find((a) => a.profile_id === profile.id && a.status === 'approved');
       const isOfficial = user.role !== 'danseur';
+      const isOfficialMember = profile.profile_category !== 'danseur' || isOfficial;
+      const isDancerOnly = !isOfficialMember;
 
       const isPrivilegedLead = ['president', 'vice_president'].includes(user.role);
       const isDirectionNational = profile.profile_category === 'direction';
@@ -701,18 +703,20 @@ window.ViewsCore = {
           <div class="card">
             <div class="card-header">
               <div>
-                <div class="card-title">${isDirectionNational ? 'Ma Carte de Membre — Direction Nationale' : 'Ma Carte de Licence Fédérale'}</div>
+                <div class="card-title">${isDirectionNational ? 'Ma Carte de Membre — Direction Nationale' : (isOfficialMember ? 'Ma Carte Officielle de Membre' : 'Ma Carte de Licence Fédérale')}</div>
                 <div class="card-subtitle">
                   ${esc(t('cat_' + profile.profile_category))}
                   ${!isDirectionNational && profile.league_name ? ' • ' + esc(profile.league_name) : ''}
                   ${!isDirectionNational && profile.club_name ? ' • ' + esc(profile.club_name) : ''}
                 </div>
               </div>
-              ${statusBadge(profile.license_status)}
+              ${isOfficialMember
+                ? statusBadge(profile.card_validation_status && profile.card_validation_status !== 'none' ? profile.card_validation_status : profile.license_status)
+                : statusBadge(profile.license_status)}
             </div>
 
             <div class="license-visual" style="position:relative;overflow:hidden;">
-              ${((profile.profile_category !== 'danseur' && profile.card_validation_status !== 'approved') || (profile.profile_category === 'danseur' && profile.license_status !== 'approved')) ? `
+              ${((isOfficialMember && profile.card_validation_status !== 'approved') || (isDancerOnly && profile.license_status !== 'approved')) ? `
                 <div style="position:absolute;top:0;bottom:0;left:50%;transform:translateX(-50%);width:48px;background:linear-gradient(180deg,rgba(214,40,57,0.94),rgba(153,27,27,0.96));border-left:2px solid #FDE68A;border-right:2px solid #FDE68A;display:flex;align-items:center;justify-content:center;z-index:10;box-shadow:0 0 18px rgba(0,0,0,0.45);pointer-events:none;">
                   <span style="writing-mode:vertical-rl;transform:rotate(180deg);color:#FFFFFF;font-weight:900;font-size:0.78rem;letter-spacing:2.2px;text-transform:uppercase;white-space:nowrap;">EN COURS DE VALIDATION</span>
                 </div>
@@ -732,13 +736,17 @@ window.ViewsCore = {
                     ${profile.athlete_nickname ? `<span style="font-size:0.86rem;color:#FDE68A;font-weight:700;"> « ${esc(profile.athlete_nickname)} »</span>` : ''}
                   </div>
                   <div style="font-size:0.8rem;color:#E2E8F0;margin-top:2px;"><b>Fonction :</b> ${esc(cleanDashFunction)}</div>
-                  <div class="license-num">${esc(profile.license_number || profile.official_matricule || 'LICENCE EN ATTENTE')}</div>
+                  <div class="license-num">${esc(
+                    isOfficialMember
+                      ? (profile.card_validation_status === 'approved' ? (profile.official_matricule || 'CARTE ACTIVE') : 'CARTE EN COURS DE VALIDATION')
+                      : (profile.license_number || 'LICENCE EN ATTENTE')
+                  )}</div>
                   ${profile.official_matricule && profile.license_number ? `<div style="font-size:0.78rem;color:#FDE68A;">Matricule Officiel : ${esc(profile.official_matricule)}</div>` : ''}
-                  ${!isDirectionNational ? `
-                    <div style="font-size:0.78rem;color:#CBD5E1;margin-top:2px;">
-                      ${profile.disciplines.map((d) => d.name).join(', ') || 'Complétez vos disciplines'}
-                    </div>
-                  ` : `<div style="font-size:0.76rem;color:#CBD5E1;margin-top:2px;">Direction / Bureau Exécutif National</div>`}
+                  ${isDirectionNational ? `<div style="font-size:0.76rem;color:#CBD5E1;margin-top:2px;">Direction / Bureau Exécutif National</div>` : (
+                    isOfficialMember
+                      ? `<div style="font-size:0.76rem;color:#CBD5E1;margin-top:2px;">${profile.card_validation_status === 'approved' ? 'Carte officielle active' : 'En attente de validation fédérale'}</div>`
+                      : `<div style="font-size:0.78rem;color:#CBD5E1;margin-top:2px;">${profile.disciplines.map((d) => d.name).join(', ') || 'Complétez vos disciplines'}</div>`
+                  )}
                 </div>
               </div>
             </div>
@@ -746,10 +754,11 @@ window.ViewsCore = {
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">
               <button class="btn btn-royal btn-sm" onclick="navigate('card')">📱 Ma Carte Mobile</button>
               <button class="btn btn-primary btn-sm" onclick="navigate('profile')">Compléter mon profil</button>
-              <button class="btn btn-gold btn-sm" onclick="navigate('licenses')">Demander / Suivre ma licence</button>
+              ${isDancerOnly ? `<button class="btn btn-gold btn-sm" onclick="navigate('licenses')">Demander / Suivre ma licence</button>` : ''}
+              ${isOfficial ? `<button class="btn btn-gold btn-sm" onclick="navigate('licenses')">Validations Licences</button>` : ''}
               ${myOwnApproved ? `<a class="btn btn-success btn-sm" href="${API.downloadUrl('/api/licenses/' + myOwnApproved.id + '/pdf')}" target="_blank">PDF Officiel</a>` : ''}
-              ${!isOfficial && !myOwnApproved ? `<button class="btn btn-outline btn-sm" onclick="navigate('finance')">💳 Passer au paiement</button>` : ''}
-              ${(myOwnApproved || (isOfficial && profile.official_matricule)) ? `<a class="btn btn-outline btn-sm" href="#/verify/${encodeURIComponent(profile.license_number || profile.official_matricule)}">Vérif. QR</a>` : ''}
+              ${isDancerOnly && !myOwnApproved ? `<button class="btn btn-outline btn-sm" onclick="ViewsCore.openPaymentInstructionsModal()">🏦 Instructions Paiement (RIB)</button>` : ''}
+              ${(myOwnApproved || (isOfficialMember && profile.card_validation_status === 'approved' && profile.official_matricule)) ? `<a class="btn btn-outline btn-sm" href="#/verify/${encodeURIComponent(profile.license_number || profile.official_matricule)}">Vérif. QR</a>` : ''}
             </div>
           </div>
 
@@ -809,7 +818,7 @@ window.ViewsCore = {
   // 3. PROFILE & FULL REGISTRATION FORM (Photo cropper, Encrypted ID, Sports, Institutional)
   // ---------------------------------------------------------------------------
   async renderProfile(container) {
-    const { permissions } = window.AppState.session;
+    const { user, permissions } = window.AppState.session;
     container.innerHTML = `<div class="card">Chargement du dossier complet...</div>`;
     try {
       const [profile, catalog] = await Promise.all([
@@ -818,9 +827,37 @@ window.ViewsCore = {
       ]);
       const selectedDiscs = new Set(profile.discipline_ids || []);
       const roAttr = permissions.can_write ? '' : 'disabled';
+      const isAdmin = !!permissions.is_admin;
 
       container.innerHTML = `
         ${!permissions.can_write ? `<div class="alert alert-warn">🔒 ${esc(t('read_only_notice'))}</div>` : ''}
+
+        <div class="card" style="${isAdmin ? 'border-left:4px solid var(--gold);background:#FFFDF7;' : ''}">
+          <div class="card-header" style="margin-bottom:8px;">
+            <div>
+              <div class="card-title">
+                Statut du Compte &amp; Niveau d'Accès
+                ${isAdmin ? `<span class="badge badge-navy" style="margin-left:8px;border:1px solid var(--gold);color:#FDE68A;">🛡️ ADMINISTRATEUR</span>` : ''}
+              </div>
+              <div class="card-subtitle">
+                Rôle fédéral : <b>${esc(t('role_' + user.role))}</b>
+                ${profile.official_matricule ? ' • Matricule : <b>' + esc(profile.official_matricule) + '</b>' : ''}
+                ${profile.license_number ? ' • Licence : <b>' + esc(profile.license_number) + '</b>' : ''}
+              </div>
+            </div>
+            ${statusBadge(profile.license_status)}
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;font-size:0.78rem;">
+            ${isAdmin ? `<span class="badge badge-gold">🔑 Gestion des Droits &amp; Paramètres Admin</span>` : ''}
+            <span class="badge ${permissions.can_edit_members_file ? 'badge-green' : 'badge-gray'}">
+              ${permissions.can_edit_members_file ? '✏️ Fichier Membres : Écriture autorisée' : '🔒 Fichier Membres : Lecture seule'}
+            </span>
+            ${permissions.can_validate_licenses ? `<span class="badge badge-blue">✓ Validateur Licences</span>` : ''}
+            ${permissions.can_validate_member_cards ? `<span class="badge badge-green">✓ Validateur Cartes de Membre</span>` : ''}
+            ${permissions.can_validate_presidency_cards ? `<span class="badge badge-navy">🛡️ Validation Cartes Présidence (Admin Système)</span>` : ''}
+          </div>
+          ${isAdmin ? `<div style="font-size:0.74rem;color:var(--muted);margin-top:8px;">ℹ️ Votre statut <b>Administrateur</b> est visible ici et dans la barre du portail (il n'est volontairement pas imprimé sur la carte officielle).</div>` : ''}
+        </div>
 
         <div class="card">
           <div class="card-header">
@@ -1259,17 +1296,77 @@ window.ViewsCore = {
     };
   },
 
-  // ---------------------------------------------------------------------------
-  // 4. LICENSES & CASCADE VALIDATION WORKFLOW
-  // ---------------------------------------------------------------------------
-  async renderLicenses(container) {
-    const { user, profile, permissions, federation } = window.AppState.session;
-    container.innerHTML = `<div class="card">Chargement des dossiers de licence...</div>`;
+  async openPaymentInstructionsModal() {
+    openModal(`<div class="card-title">Chargement des coordonnées bancaires EquityBCDC...</div>`);
     try {
+      const info = await API.request('/api/finance/payment-info');
+      openModal(`
+        <div class="card-header">
+          <div>
+            <div class="card-title">🏦 Instructions de Paiement FECODAS</div>
+            <div class="card-subtitle">Virement Bancaire EquityBCDC ou Mobile Money RDC</div>
+          </div>
+          <button class="btn btn-outline btn-sm" onclick="closeModal()">✕</button>
+        </div>
+        <div style="background:#0A2463;color:#FFF;border-radius:12px;padding:14px;font-size:0.84rem;line-height:1.65;">
+          <div style="color:#FDE68A;font-weight:800;">${esc(info.bank_name)}</div>
+          <div><b>Titulaire :</b> ${esc(info.bank_holder)}</div>
+          <div><b>Compte Courant (USD) :</b> <code>${esc(info.bank_account)}</code></div>
+          <div><b>Code SWIFT :</b> <code>${esc(info.bank_swift)}</code></div>
+          <div><b>Correspondant USD :</b> ${esc(info.bank_corresp_usd)}</div>
+          <div><b>Correspondant EUR/GBP/CHF :</b> ${esc(info.bank_corresp_eur)}</div>
+          <div style="margin-top:8px;border-top:1px solid rgba(255,255,255,0.2);padding-top:8px;">
+            <b>Mobile Money RDC :</b> M-Pesa <code>${esc(info.mobile_money.mpesa)}</code> • Airtel <code>${esc(info.mobile_money.airtel_money)}</code> • Orange <code>${esc(info.mobile_money.orange_money)}</code>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
+          <a class="btn btn-gold btn-sm" href="${esc(info.rib_pdf_url || '/api/finance/rib/pdf')}" target="_blank">📄 Télécharger le RIB Officiel (PDF)</a>
+          <a class="btn btn-outline btn-sm" href="${esc(info.bank_online_url || 'https://equitygroupholdings.com/cd')}" target="_blank" rel="noopener">🌐 Portail EquityBCDC</a>
+        </div>
+        <div class="alert" style="margin-top:10px;margin-bottom:0;font-size:0.78rem;">
+          Après votre règlement, envoyez votre preuve à la Trésorerie FECODAS (<code>contact.fecodas@gmail.com</code>) : dès validation par l'Administrateur, votre licence officielle sera immédiatement débloquée.
+        </div>
+      `);
+    } catch (err) {
+      closeModal();
+      showToast(err.message, 'error');
+    }
+  },
+
+  // ---------------------------------------------------------------------------
+  // 4. LICENSES, RIGHTS & VALIDATIONS (UNIFIED PAGE)
+  // ---------------------------------------------------------------------------
+  async renderLicenses(container, activeTab = 'licenses') {
+    const { user, profile, permissions, federation } = window.AppState.session;
+    const showRightsTab = !!permissions.can_manage_rights;
+    const currentTab = (activeTab === 'rights' && showRightsTab) ? 'rights' : 'licenses';
+
+    container.innerHTML = `<div class="card">Chargement des dossiers &amp; validations...</div>`;
+    try {
+      if (currentTab === 'rights') {
+        container.innerHTML = `
+          <div class="tabs" id="unified-lic-tabs" style="margin-bottom:14px;">
+            <button class="tab-btn" data-utab="licenses">🏅 Demandes de Licences &amp; Validations</button>
+            <button class="tab-btn active" data-utab="rights">🔑 Droits &amp; Validations Cartes de Membre</button>
+          </div>
+          <div id="unified-rights-slot"></div>
+        `;
+        container.querySelectorAll('#unified-lic-tabs .tab-btn').forEach((b) => {
+          b.onclick = () => this.renderLicenses(container, b.dataset.utab);
+        });
+        return ViewsModules.renderRightsManager(document.getElementById('unified-rights-slot'));
+      }
+
       const apps = await API.request('/api/licenses');
       const reqSG = federation.require_sg_step;
 
       container.innerHTML = `
+        ${showRightsTab ? `
+          <div class="tabs" id="unified-lic-tabs" style="margin-bottom:14px;">
+            <button class="tab-btn active" data-utab="licenses">🏅 Demandes de Licences &amp; Validations (${apps.length})</button>
+            <button class="tab-btn" data-utab="rights">🔑 Droits &amp; Validations Cartes de Membre</button>
+          </div>
+        ` : ''}
         ${!permissions.can_write ? `<div class="alert alert-warn">🔒 ${esc(t('read_only_notice'))}</div>` : ''}
 
         <div class="card">
@@ -1366,7 +1463,7 @@ window.ViewsCore = {
                   ` : ''}
 
                   ${isAwaitPay && a.profile_id === profile.id
-                    ? `<button class="btn btn-primary btn-sm" onclick="navigate('finance')">💳 Payer ma licence maintenant (${a.license_fee_usd || 35}$)</button>` : ''}
+                    ? `<button class="btn btn-primary btn-sm" onclick="ViewsCore.openPaymentInstructionsModal()">🏦 Instructions Paiement (${a.license_fee_usd || 35}$)</button>` : ''}
 
                   ${permissions.can_confirm_payment && isAwaitPay
                     ? `<button class="btn btn-success btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'confirm-payment', 'Confirmer Paiement & Émettre la Licence Officielle')">✓ Confirmer Paiement &amp; Émettre Licence</button>` : ''}
@@ -1383,6 +1480,9 @@ window.ViewsCore = {
       `;
 
       const btnNew = document.getElementById('btn-new-license-app');
+      container.querySelectorAll('#unified-lic-tabs .tab-btn').forEach((b) => {
+        b.onclick = () => this.renderLicenses(container, b.dataset.utab);
+      });
       if (btnNew) {
         btnNew.onclick = () => {
           openModal(`
@@ -1848,7 +1948,7 @@ window.ViewsCore = {
             </div>
             <div style="display:flex;flex-direction:column;gap:8px;">
               ${isPaymentLocked
-                ? `<button class="btn btn-gold btn-block" type="button" onclick="navigate('finance')">💳 Passer au paiement (RIB EquityBCDC / Mobile Money)</button>
+                ? `<button class="btn btn-gold btn-block" type="button" onclick="ViewsCore.openPaymentInstructionsModal()">🏦 Voir les instructions de paiement (RIB EquityBCDC / Mobile Money)</button>
                    <button class="btn btn-outline btn-block" type="button" onclick="navigate('licenses')">🏅 Suivre ma demande de licence</button>`
                 : `<button class="btn btn-primary btn-block" type="button" onclick="ViewsCore.renderMobileCard(document.getElementById('page-content'))">🔄 Actualiser le statut de validation</button>`}
             </div>

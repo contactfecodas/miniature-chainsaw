@@ -77,7 +77,7 @@ def dashboard_stats(user: User = Depends(get_current_user), db: Session = Depend
             "revenue": round(confirmed_rev, 2),
             "expenses": round(total_exp, 2),
             "balance": round(confirmed_rev - total_exp, 2),
-        } if user.role in ("tresorier", "president", "vice_president", "secretaire_general", "secretaire_general_adjoint", "observateur") else None,
+        } if getattr(user, "is_admin", False) else None,
     }
 
 

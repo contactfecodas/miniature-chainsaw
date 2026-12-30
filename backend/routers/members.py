@@ -10,8 +10,10 @@ from openpyxl.styles import Font, PatternFill
 from sqlalchemy.orm import Session, joinedload
 
 from backend.database import get_db
-from backend.models import AuditLog, Club, Discipline, MemberProfile, User
+from backend.models import AuditLog, Club, Discipline, EventRegistration, LicenseApplication, MemberProfile, Payment, User
 from backend.schemas import (
+    AdminToggleRequest,
+    BanUserRequest,
     ClubCreateRequest,
     MemberRightsUpdateRequest,
     ProfileUpdateRequest,
@@ -25,6 +27,7 @@ from backend.security import (
     mask_id_number,
     normalize_email,
     normalize_phone,
+    require_admin,
     require_roles,
     require_write_access,
 )
@@ -129,6 +132,7 @@ def serialize_profile(p: MemberProfile, include_full_id: bool = False) -> dict:
         "id": p.id,
         "user_id": p.user_id,
         "role": p.user.role if p.user else None,
+        "is_admin": bool(p.user.is_admin) if p.user else False,
         "requested_role": p.user.requested_role if p.user else None,
         "account_status": p.user.account_status if p.user else "active",
         "access_mode": p.user.access_mode if p.user else "read_write",
@@ -379,6 +383,9 @@ def _apply_member_visibility_scope(query, user: User):
     - president / vice_president (Directeur):
         ALL dossiers of everyone
     """
+    if getattr(user, "is_admin", False) or user.role in ("president", "vice_president", "admin_systeme"):
+        return query
+
     if user.role == "danseur" and not (user.can_validate_licenses or user.can_validate_member_cards):
         return query.filter(MemberProfile.user_id == user.id)
 
@@ -427,7 +434,7 @@ def _apply_member_visibility_scope(query, user: User):
 def _can_view_profile(user: User, target: MemberProfile) -> bool:
     if target.user_id == user.id:
         return True
-    if user.role in ("president", "vice_president", "admin_systeme"):
+    if getattr(user, "is_admin", False) or user.role in ("president", "vice_president", "admin_systeme"):
         return True
     if user.role == "danseur":
         if user.can_validate_licenses or user.can_validate_member_cards:
@@ -528,6 +535,7 @@ def list_member_rights_file(
             "league_name": p.league_name,
             "club_name": p.club.name if p.club else None,
             "role": u.role,
+            "is_admin": bool(u.is_admin),
             "requested_role": u.requested_role,
             "account_status": u.account_status,
             "access_mode": u.access_mode,
@@ -675,6 +683,122 @@ def update_member_rights(
         "can_validate_member_cards": target.can_validate_member_cards,
         "validator_approved": target.validator_approved,
     }
+
+
+@router.post("/users/{user_id}/admin")
+def set_user_admin_status(
+    user_id: int,
+    payload: AdminToggleRequest,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """STRICTLY Admin-only: promote a member to Admin or revoke Admin privileges."""
+    target = db.query(User).options(joinedload(User.profile)).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="Utilisateur introuvable.")
+    if target.id == admin.id and not payload.is_admin:
+        raise HTTPException(status_code=400, detail="Vous ne pouvez pas vous retirer votre propre statut Administrateur.")
+
+    target.is_admin = bool(payload.is_admin)
+    if target.is_admin:
+        target.validator_approved = True
+        target.can_validate_licenses = True
+        target.can_validate_member_cards = True
+        target.access_mode = "read_write"
+
+    t_name = f"{target.profile.first_name} {target.profile.last_name}".strip() if target.profile else (target.email or target.phone)
+    db.add(AuditLog(
+        actor_user_id=admin.id,
+        actor_name=f"{admin.profile.first_name} {admin.profile.last_name}" if admin.profile else "Admin",
+        actor_role=admin.role,
+        action="USER_ADMIN_PROMOTED" if target.is_admin else "USER_ADMIN_REVOKED",
+        target_type="user",
+        target_id=str(target.id),
+        details=f"Statut Administrateur {'octroyé à' if target.is_admin else 'retiré à'} {t_name}.",
+        ip_address=request.client.host if request.client else None,
+    ))
+    db.commit()
+    return {"user_id": target.id, "is_admin": target.is_admin}
+
+
+@router.post("/users/{user_id}/ban")
+def ban_or_unban_user(
+    user_id: int,
+    payload: BanUserRequest,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """STRICTLY Admin-only: ban or unban a member from accessing the application."""
+    target = db.query(User).options(joinedload(User.profile)).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="Utilisateur introuvable.")
+    if target.id == admin.id:
+        raise HTTPException(status_code=400, detail="Vous ne pouvez pas vous bannir vous-même.")
+
+    target.is_active = not payload.banned
+    target.account_status = "banned" if payload.banned else "active"
+    t_name = f"{target.profile.first_name} {target.profile.last_name}".strip() if target.profile else (target.email or target.phone)
+    reason = (payload.reason or ("Compte banni par un Administrateur." if payload.banned else "Compte réactivé.")).strip()
+
+    if target.profile:
+        notify_member(
+            db, target.profile,
+            "[FECODAS] Compte suspendu / banni" if payload.banned else "[FECODAS] Votre compte a été réactivé",
+            f"Bonjour {target.profile.first_name}, votre accès au portail FECODAS a été {'suspendu / banni' if payload.banned else 'réactivé'}. Motif : {reason}",
+            related_entity=f"account:{target.id}",
+        )
+
+    db.add(AuditLog(
+        actor_user_id=admin.id,
+        actor_name=f"{admin.profile.first_name} {admin.profile.last_name}" if admin.profile else "Admin",
+        actor_role=admin.role,
+        action="USER_BANNED" if payload.banned else "USER_UNBANNED",
+        target_type="user",
+        target_id=str(target.id),
+        details=f"{t_name} {'banni' if payload.banned else 'débanni'}. Motif : {reason}",
+        ip_address=request.client.host if request.client else None,
+    ))
+    db.commit()
+    return {"user_id": target.id, "is_active": target.is_active, "account_status": target.account_status}
+
+
+@router.delete("/users/{user_id}")
+def delete_user_account(
+    user_id: int,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """STRICTLY Admin-only: permanently delete a member and their profile from the database."""
+    target = db.query(User).options(joinedload(User.profile)).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="Utilisateur introuvable.")
+    if target.id == admin.id:
+        raise HTTPException(status_code=400, detail="Vous ne pouvez pas supprimer votre propre compte Administrateur.")
+
+    t_name = f"{target.profile.first_name} {target.profile.last_name}".strip() if target.profile else (target.email or target.phone)
+    if target.profile:
+        pid = target.profile.id
+        db.query(Payment).filter(Payment.profile_id == pid).delete(synchronize_session=False)
+        db.query(EventRegistration).filter(EventRegistration.profile_id == pid).delete(synchronize_session=False)
+        db.query(LicenseApplication).filter(LicenseApplication.profile_id == pid).delete(synchronize_session=False)
+        db.delete(target.profile)
+    db.delete(target)
+
+    db.add(AuditLog(
+        actor_user_id=admin.id,
+        actor_name=f"{admin.profile.first_name} {admin.profile.last_name}" if admin.profile else "Admin",
+        actor_role=admin.role,
+        action="USER_DELETED",
+        target_type="user",
+        target_id=str(user_id),
+        details=f"Compte et dossier de {t_name} (user#{user_id}) supprimés définitivement par un Administrateur.",
+        ip_address=request.client.host if request.client else None,
+    ))
+    db.commit()
+    return {"deleted": True, "user_id": user_id}
 
 
 @router.get("/{profile_id}")

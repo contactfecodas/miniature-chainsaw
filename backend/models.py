@@ -71,6 +71,8 @@ class User(Base):
     # RBAC role:
     # danseur | entraineur | directeur_technique | secretaire_general | tresorier | president | vice_president | observateur
     role = Column(String(40), nullable=False, default="danseur")
+    # Explicit Admin privilege (only Toussaint MATETA starts as Admin; Admins can promote/demote, ban, delete, view Treasury)
+    is_admin = Column(Boolean, default=False, nullable=False)
     # Granular write vs read-only control (requested explicitly for Direction / CG / observers)
     access_mode = Column(String(20), nullable=False, default="read_write")  # read_write | read_only
     # Validator habilitation: every official account/validator must first be approved by President or Vice-President

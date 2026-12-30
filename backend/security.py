@@ -251,9 +251,20 @@ def require_approved_validator(user) -> None:
         )
 
 
+def require_admin(user=Depends(get_current_user)):
+    """Strictly requires an Administrator account (`is_admin=True`)."""
+    if not getattr(user, "is_admin", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Accès strictement réservé aux Administrateurs FECODAS.",
+        )
+    require_write_access(user)
+    return user
+
+
 def require_roles(*allowed_roles: str, write_required: bool = False, validator_required: bool = False):
     def dependency(user=Depends(get_current_user)):
-        if user.role not in allowed_roles:
+        if not getattr(user, "is_admin", False) and user.role not in allowed_roles:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Droits insuffisants pour accéder à cette ressource.",

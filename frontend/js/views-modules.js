@@ -1050,7 +1050,7 @@ window.ViewsModules = {
               ? `<span class="badge badge-green" style="margin-top:6px;">✏️ Écriture autorisée dans le Fichier (Président / Vice-Président / SG)</span>`
               : `<span class="badge badge-gold" style="margin-top:6px;">🔒 Lecture seule dans le Fichier Membres${(permissions.can_validate_licenses || permissions.can_validate_member_cards) ? ' — Validateur habilité (Licences / Cartes)' : ''}</span>`}
             ${permissions.can_manage_rights
-              ? ` <button class="btn btn-gold btn-sm" style="margin-left:8px;margin-top:4px;" onclick="navigate('rights')">🔑 Ouvrir le Fichier d'Attribution des Droits</button>`
+              ? ` <button class="btn btn-gold btn-sm" style="margin-left:8px;margin-top:4px;" onclick="ViewsCore.renderLicenses(document.getElementById('page-content'), 'rights')">🔑 Droits &amp; Validations</button>`
               : ''}
           </div>
 
@@ -1163,7 +1163,9 @@ window.ViewsModules = {
                         ${statusBadge(m.license_status)}
                       </td>
                       <td>
-                        <span class="badge badge-gray">${esc(t('role_' + m.role))}</span><br/>
+                        <span class="badge badge-gray">${esc(t('role_' + m.role))}</span>
+                        ${m.is_admin ? ` <span class="badge badge-navy" style="color:#FDE68A;">🛡️ Admin</span>` : ''}
+                        ${!m.is_active ? ` <span class="badge badge-red">🚫 Banni</span>` : ''}<br/>
                         <span class="badge ${m.members_file_write ? 'badge-green' : 'badge-gold'}" style="margin-top:3px;">
                           ${m.members_file_write ? '✏️ Écriture Fichier' : '🔒 Lecture seule'}
                         </span>
@@ -1191,7 +1193,7 @@ window.ViewsModules = {
                           <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, 'validate', '${esc(m.full_name)}')">✓ Valider (Admin Système)</button>
                           <button class="btn btn-danger btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, 'invalidate', '${esc(m.full_name)}')">✗ Invalider</button>
                         ` : ''}
-                        ${permissions.can_admin ? `
+                        ${permissions.is_admin ? `
                           <button class="btn btn-outline btn-sm" onclick='ViewsModules.openRoleModal(${JSON.stringify({
                             user_id: m.user_id,
                             name: m.full_name,
@@ -1203,6 +1205,15 @@ window.ViewsModules = {
                             is_active: m.is_active,
                             managed_club_id: m.managed_club_id
                           })}, ${JSON.stringify(catalog.clubs)})'>Droits</button>
+                          ${m.user_id !== user.id ? `
+                            <button class="btn ${m.is_admin ? 'btn-outline' : 'btn-gold'} btn-sm" onclick="ViewsModules.toggleUserAdmin(${m.user_id}, ${!m.is_admin}, '${esc(m.full_name)}')">
+                              ${m.is_admin ? 'Retirer Admin' : '🛡️ Promouvoir Admin'}
+                            </button>
+                            <button class="btn ${m.is_active ? 'btn-danger' : 'btn-success'} btn-sm" onclick="ViewsModules.toggleBanUser(${m.user_id}, ${m.is_active}, '${esc(m.full_name)}')">
+                              ${m.is_active ? '🚫 Bannir' : '✓ Débannir'}
+                            </button>
+                            <button class="btn btn-danger btn-sm" onclick="ViewsModules.deleteUserAccount(${m.user_id}, '${esc(m.full_name)}')">🗑️ Supprimer</button>
+                          ` : ''}
                         ` : ''}
                       </td>
                     </tr>
@@ -1248,6 +1259,8 @@ window.ViewsModules = {
       document.getElementById('m-club').onchange = loadFilteredMembers;
       document.getElementById('m-search').onkeydown = (e) => { if (e.key === 'Enter') loadFilteredMembers(); };
       document.getElementById('btn-reset-member-query').onclick = () => this.renderMembers(container);
+      // Immediately load ALL visible members in the database on open!
+      loadFilteredMembers();
     } catch (err) {
       container.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`;
     }
@@ -1591,7 +1604,8 @@ window.ViewsModules = {
                         <span style="font-size:0.75rem;color:var(--muted);">${esc(it.league_name || 'National')} • ${esc(it.email || it.phone || '—')}</span>
                       </td>
                       <td>
-                        <span class="badge badge-navy">${esc(t('role_' + it.role))}</span><br/>
+                        <span class="badge badge-navy">${esc(t('role_' + it.role))}</span>
+                        ${it.is_admin ? ` <span class="badge badge-gold">🛡️ Admin</span>` : ''}<br/>
                         <span style="font-size:0.76rem;color:var(--muted);">${esc(it.function)}</span>
                       </td>
                       <td>
@@ -1640,6 +1654,76 @@ window.ViewsModules = {
     }
   },
 
+  async toggleUserAdmin(userId, makeAdmin, memberName) {
+    const ok = confirm(makeAdmin
+      ? `Promouvoir ${memberName} en mode ADMINISTRATEUR (accès complet : bannir, supprimer, promouvoir, Paiements & Trésorerie) ?`
+      : `Retirer les privilèges ADMINISTRATEUR à ${memberName} ?`);
+    if (!ok) return;
+    try {
+      await API.request(`/api/members/users/${userId}/admin`, {
+        method: 'POST',
+        body: JSON.stringify({ is_admin: makeAdmin })
+      });
+      showToast(makeAdmin ? `${memberName} est maintenant Administrateur 🛡️ !` : `Droits Administrateur retirés à ${memberName}.`, 'success');
+      this.renderMembers(document.getElementById('page-content'));
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  },
+
+  toggleBanUser(userId, banNow, memberName) {
+    if (!banNow) {
+      API.request(`/api/members/users/${userId}/ban`, {
+        method: 'POST',
+        body: JSON.stringify({ banned: false, reason: 'Réactivation par un Administrateur.' })
+      }).then(() => {
+        showToast(`${memberName} a été débanni et réactivé.`, 'success');
+        this.renderMembers(document.getElementById('page-content'));
+      }).catch((err) => showToast(err.message, 'error'));
+      return;
+    }
+    openModal(`
+      <div class="card-header">
+        <div class="card-title">🚫 Bannir ${esc(memberName)}</div>
+        <button class="btn btn-outline btn-sm" onclick="closeModal()">✕</button>
+      </div>
+      <form id="ban-user-form">
+        <div class="form-group">
+          <label class="form-label">Motif du bannissement * (le compte sera bloqué immédiatement)</label>
+          <textarea class="form-control" name="reason" required placeholder="Indiquez la raison du bannissement..."></textarea>
+        </div>
+        <button class="btn btn-danger btn-block" type="submit">🚫 Confirmer le bannissement</button>
+      </form>
+    `);
+    document.getElementById('ban-user-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const reason = (new FormData(e.target).get('reason') || '').trim();
+      try {
+        await API.request(`/api/members/users/${userId}/ban`, {
+          method: 'POST',
+          body: JSON.stringify({ banned: true, reason })
+        });
+        closeModal();
+        showToast(`${memberName} a été banni.`, 'success');
+        this.renderMembers(document.getElementById('page-content'));
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    };
+  },
+
+  async deleteUserAccount(userId, memberName) {
+    const ok = confirm(`⚠️ ATTENTION : Supprimer DÉFINITIVEMENT le compte et tout le dossier de ${memberName} de la base de données ? Cette action est irréversible.`);
+    if (!ok) return;
+    try {
+      await API.request(`/api/members/users/${userId}`, { method: 'DELETE' });
+      showToast(`Compte de ${memberName} supprimé définitivement.`, 'success');
+      this.renderMembers(document.getElementById('page-content'));
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  },
+
   async toggleMemberRight(userId, field, newValue) {
     try {
       const body = {};
@@ -1650,7 +1734,7 @@ window.ViewsModules = {
       });
       const label = field === 'can_validate_licenses' ? 'Droit de validation des licences' : 'Droit de validation des cartes de membre';
       showToast(`${label} ${newValue ? 'octroyé ✓' : 'retiré ✗'} !`, 'success');
-      this.renderRightsManager(document.getElementById('page-content'));
+      this.renderRightsManager(document.getElementById('unified-rights-slot') || document.getElementById('page-content'));
     } catch (err) {
       showToast(err.message, 'error');
     }
