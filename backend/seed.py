@@ -160,6 +160,9 @@ def seed_database(db: Session) -> None:
             official_matricule=matricule,
             license_status="approved",
             license_valid_until=None,  # Président, Vice-Président & SG: pas de durée de validité
+            card_validation_status="approved",
+            card_step2_comment="Carte Direction validée par Admin Système",
+            card_presidency_validated_at=datetime.now(timezone.utc),
         ))
         return u
 
@@ -181,6 +184,9 @@ def seed_database(db: Session) -> None:
             top_u.can_validate_member_cards = True
             top_u.validator_approved = True
         if top_u.profile:
+            if top_u.role in ("president", "vice_president") and top_u.profile.card_validation_status in ("none", "", None):
+                top_u.profile.card_validation_status = "approved"
+                top_u.profile.card_step2_comment = "Carte Direction validée par Admin Système"
             if top_u.profile.federation_function and "Privilégié" in top_u.profile.federation_function:
                 top_u.profile.federation_function = "Président National" if top_u.role == "president" else ("Vice-Président National" if top_u.role == "vice_president" else "Secrétaire Général")
             if top_u.profile.profile_category == "direction":

@@ -152,8 +152,20 @@ class MemberProfile(Base):
     # Licence officielle active (athlètes) + Numéro Matricule incrémental (officiels, commençant par le Président)
     license_number = Column(String(60), unique=True, index=True, nullable=True)
     official_matricule = Column(String(40), unique=True, index=True, nullable=True)
-    license_status = Column(String(30), nullable=False, default="none")  # none | draft | pending_coach | pending_dt | pending_sg | pending_president | approved | rejected
+    license_status = Column(String(30), nullable=False, default="none")  # none | draft | pending_step1 | pending_step2 | awaiting_payment | approved | rejected | revoked
     license_valid_until = Column(Date, nullable=True)
+
+    # Validation hiérarchique des Cartes de Membre (Nationale & Ligues)
+    # none | pending_admin_systeme | pending_card_step1 | pending_card_step2 | pending_presidency | approved | rejected | revoked
+    card_validation_status = Column(String(30), nullable=False, default="none")
+    card_step1_by = Column(Integer, nullable=True)
+    card_step1_at = Column(DateTime, nullable=True)
+    card_step1_comment = Column(Text, nullable=True)
+    card_step2_by = Column(Integer, nullable=True)
+    card_step2_at = Column(DateTime, nullable=True)
+    card_step2_comment = Column(Text, nullable=True)
+    card_presidency_validated_by = Column(Integer, nullable=True)
+    card_presidency_validated_at = Column(DateTime, nullable=True)
 
     updated_at = Column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
 

@@ -1175,9 +1175,21 @@ window.ViewsModules = {
                         ${permissions.can_edit_members_file && !(user.role === 'secretaire_general' && ['president', 'vice_president'].includes(m.role)) ? `
                           <button class="btn btn-outline btn-sm" onclick="ViewsModules.openEditMemberModal(${m.id})">✏️ Modifier</button>
                         ` : ''}
-                        ${permissions.can_validate_member_cards && !['president', 'vice_president'].includes(m.role) ? `
+                        ${m.card_validation_status === 'pending_card_step1' && ['secretaire_general', 'secretaire_general_adjoint', 'president_ligue'].includes(user.role) ? `
+                          <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardStepDecision(${m.id}, 'card-step1', 'approve', '${esc(m.full_name)}')">✓ Valider Carte (Étape 1)</button>
+                          <button class="btn btn-danger btn-sm" onclick="ViewsModules.memberCardStepDecision(${m.id}, 'card-step1', 'reject', '${esc(m.full_name)}')">✗ Refuser</button>
+                        ` : ''}
+                        ${m.card_validation_status === 'pending_card_step2' && ['secretaire_general', 'president', 'vice_president'].includes(user.role) ? `
+                          <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardStepDecision(${m.id}, 'card-step2', 'approve', '${esc(m.full_name)}')">✓ Valider Carte (Étape 2)</button>
+                          <button class="btn btn-danger btn-sm" onclick="ViewsModules.memberCardStepDecision(${m.id}, 'card-step2', 'reject', '${esc(m.full_name)}')">✗ Refuser</button>
+                        ` : ''}
+                        ${permissions.can_validate_member_cards && !['president', 'vice_president'].includes(m.role) && ['president', 'vice_president', 'admin_systeme'].includes(user.role) ? `
                           <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, 'validate', '${esc(m.full_name)}')">✓ Valider Carte</button>
                           <button class="btn btn-danger btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, '${m.license_status === 'approved' ? 'invalidate' : 'refuse'}', '${esc(m.full_name)}')">✗ ${m.license_status === 'approved' ? 'Invalider' : 'Refuser'} Carte</button>
+                        ` : ''}
+                        ${permissions.can_validate_presidency_cards && ['president', 'vice_president'].includes(m.role) ? `
+                          <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, 'validate', '${esc(m.full_name)}')">✓ Valider (Admin Système)</button>
+                          <button class="btn btn-danger btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, 'invalidate', '${esc(m.full_name)}')">✗ Invalider</button>
                         ` : ''}
                         ${permissions.can_admin ? `
                           <button class="btn btn-outline btn-sm" onclick='ViewsModules.openRoleModal(${JSON.stringify({
@@ -1293,7 +1305,7 @@ window.ViewsModules = {
       'president_ligue', 'secretaire_ligue', 'dt_ligue',
       'directeur_technique', 'directeur_technique_adjoint',
       'secretaire_general', 'secretaire_general_adjoint',
-      'tresorier', 'president', 'vice_president',
+      'tresorier', 'president', 'vice_president', 'admin_systeme',
       'staff_technique', 'staff_medical', 'juge', 'interprete', 'observateur'
     ];
     openModal(`
@@ -1353,6 +1365,45 @@ window.ViewsModules = {
         closeModal();
         showToast(`Droits mis à jour${res.official_matricule ? ' (Matricule : ' + res.official_matricule + ')' : ''}.`, 'success');
         this.renderMembers(document.getElementById('page-content'));
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    };
+  },
+
+  memberCardStepDecision(profileId, stepEndpoint, decision, memberName = '') {
+    const isApprove = decision === 'approve';
+    const stepLbl = stepEndpoint === 'card-step1' ? 'Étape 1' : 'Étape 2';
+    openModal(`
+      <div class="card-header">
+        <div class="card-title">${isApprove ? '✓ Valider la Carte de Membre (' + stepLbl + ')' : '✗ Refuser la Carte de Membre (' + stepLbl + ')'}${memberName ? ' — ' + esc(memberName) : ''}</div>
+        <button class="btn btn-outline btn-sm" onclick="closeModal()">✕</button>
+      </div>
+      <form id="card-step-form">
+        <div class="form-group">
+          <label class="form-label">${isApprove ? 'Observation (optionnel)' : 'Raison / Motif du refus * (obligatoire — envoyé au demandeur par Email/WhatsApp)'}</label>
+          <textarea class="form-control" name="comment" ${isApprove ? '' : 'required'} placeholder="${isApprove ? 'Ex: Dossier conforme...' : 'Expliquez clairement la raison du refus...'}"></textarea>
+        </div>
+        <button class="btn ${isApprove ? 'btn-success' : 'btn-danger'} btn-block" type="submit">
+          ${isApprove ? '✓ Confirmer la validation (' + stepLbl + ')' : '✗ Confirmer le refus &amp; Aviser le demandeur'}
+        </button>
+      </form>
+    `);
+    document.getElementById('card-step-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const comment = (new FormData(e.target).get('comment') || '').trim();
+      if (!isApprove && !comment) return showToast('Indiquez la raison du refus.', 'error');
+      try {
+        await API.request(`/api/licenses/member/${profileId}/${stepEndpoint}`, {
+          method: 'POST',
+          body: JSON.stringify({ decision, comment: comment || null })
+        });
+        closeModal();
+        showToast(isApprove ? `Carte validée (${stepLbl}) et notifications envoyées !` : 'Demande de carte refusée et motif envoyé.', 'success');
+        const cur = window.AppState.currentRoute;
+        if (cur === 'messaging') this.renderMessaging(document.getElementById('page-content'));
+        else if (cur === 'rights') this.renderRightsManager(document.getElementById('page-content'));
+        else this.renderMembers(document.getElementById('page-content'));
       } catch (err) {
         showToast(err.message, 'error');
       }
@@ -1764,6 +1815,18 @@ window.ViewsModules = {
                 ${n.action_context && n.action_context.type === 'official_account' ? `
                   <button class="btn btn-success btn-sm" onclick="ViewsModules.approveOfficialAccount(${n.action_context.target_id}, '${esc(n.action_context.requested_role)}', true, '${esc(n.action_context.member_name)}')">✓ Valider Compte &amp; Carte Membre</button>
                   <button class="btn btn-danger btn-sm" onclick="ViewsModules.approveOfficialAccount(${n.action_context.target_id}, '${esc(n.action_context.requested_role)}', false, '${esc(n.action_context.member_name)}')">✗ Refuser (avec motif)</button>
+                ` : ''}
+                ${n.action_context && n.action_context.type === 'member_card_step1' ? `
+                  <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardStepDecision(${n.action_context.profile_id}, 'card-step1', 'approve', '${esc(n.action_context.member_name)}')">✓ Valider Carte (Étape 1)</button>
+                  <button class="btn btn-danger btn-sm" onclick="ViewsModules.memberCardStepDecision(${n.action_context.profile_id}, 'card-step1', 'reject', '${esc(n.action_context.member_name)}')">✗ Refuser (avec motif)</button>
+                ` : ''}
+                ${n.action_context && n.action_context.type === 'member_card_step2' ? `
+                  <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardStepDecision(${n.action_context.profile_id}, 'card-step2', 'approve', '${esc(n.action_context.member_name)}')">✓ Valider Carte (Étape 2)</button>
+                  <button class="btn btn-danger btn-sm" onclick="ViewsModules.memberCardStepDecision(${n.action_context.profile_id}, 'card-step2', 'reject', '${esc(n.action_context.member_name)}')">✗ Refuser (avec motif)</button>
+                ` : ''}
+                ${n.action_context && n.action_context.type === 'member_card_presidency' ? `
+                  <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardDecision(${n.action_context.profile_id}, 'validate', '${esc(n.action_context.member_name)}')">✓ Valider (Admin Système)</button>
+                  <button class="btn btn-danger btn-sm" onclick="ViewsModules.memberCardDecision(${n.action_context.profile_id}, 'refuse', '${esc(n.action_context.member_name)}')">✗ Refuser (avec motif)</button>
                 ` : ''}
                 ${n.whatsapp_link ? `<a class="btn btn-outline btn-sm" href="${esc(n.whatsapp_link)}" target="_blank">💬 Ouvrir WhatsApp</a>` : ''}
                 ${n.action_url ? `<a class="btn btn-gold btn-sm" href="${esc(n.action_url)}">🔗 Ouvrir le lien</a>` : ''}

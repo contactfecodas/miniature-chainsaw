@@ -707,6 +707,325 @@ def invalidate_license_application(
     return serialize_application(app, db)
 
 
+def _card_workflow_type(role: str, profile: MemberProfile) -> str:
+    """
+    4-tier Member Card Validation Hierarchy:
+    - presidency: Président & Vice-Président -> validée par Admin Système
+    - sg_level: SG & SG Adjoint -> validée par Président ou Vice-Président
+    - league_member: Membres de ligue provinciale (Secrétaire Ligue, DT Ligue, Coach Ligue, etc.)
+        -> 1ère validation : Président de la Ligue | 2ème validation : SG National (+ avise Présidence) | Visibilité : Président/VP
+    - national_official: DTN, Coach National, Président de Ligue Provinciale, Staff Médical, Staff, Trésorier, Juges, Interprètes, etc.
+        -> 1ère validation : SG ou SG Adjoint | 2ème validation : Président ou Vice-Président
+    - athlete: Danseur / Artiste -> Circuit Licence + Paiement
+    """
+    eff_role = (profile.user.requested_role if (profile.user and profile.user.account_status == "pending_approval" and profile.user.requested_role) else role) or "danseur"
+    if eff_role in ("president", "vice_president"):
+        return "presidency"
+    if eff_role in ("secretaire_general", "secretaire_general_adjoint"):
+        return "sg_level"
+    if eff_role == "danseur" and profile.profile_category == "danseur":
+        return "athlete"
+    if eff_role == "president_ligue":
+        return "national_official"  # Président de ligue provinciale -> 1. SG/SG Adjoint -> 2. Président/VP
+    if eff_role in ("secretaire_ligue", "dt_ligue", "entraineur", "coach_adjoint"):
+        return "league_member"
+    if profile.league_name and "kinshasa" not in profile.league_name.lower():
+        return "league_member"
+    return "national_official"
+
+
+def _card_stage_label(wf_type: str, status: str) -> str:
+    if status == "approved":
+        return "Carte validée & active"
+    if status == "rejected":
+        return "Demande refusée"
+    if status == "revoked":
+        return "Carte invalidée / révoquée"
+    if wf_type == "presidency" or status == "pending_admin_systeme":
+        return "En attente de validation par l'Admin Système"
+    if wf_type == "sg_level" or status == "pending_presidency":
+        return "En attente de validation par le Président ou le Vice-Président"
+    if wf_type == "league_member":
+        if status == "pending_card_step1":
+            return "Étape 1 : En attente Président de la Ligue"
+        if status == "pending_card_step2":
+            return "Étape 2 : En attente SG National (+ avis Présidence)"
+    if wf_type == "national_official":
+        if status == "pending_card_step1":
+            return "Étape 1 : En attente SG ou SG Adjoint"
+        if status == "pending_card_step2":
+            return "Étape 2 : En attente Président ou Vice-Président"
+    return "En cours de validation"
+
+
+def _notify_both_presidents(db: Session, subject: str, body: str, related_entity: str, action_url: Optional[str] = None):
+    pres_mail = get_setting(db, "president_email", settings.PRESIDENT_EMAIL)
+    pres_tel = get_setting(db, "president_phone", settings.PRESIDENT_PHONE)
+    vp_mail = get_setting(db, "vice_president_email", settings.VICE_PRESIDENT_EMAIL)
+    vp_tel = get_setting(db, "vice_president_phone", settings.VICE_PRESIDENT_PHONE)
+    for lbl, m_addr, p_addr in [("Président", pres_mail, pres_tel), ("Vice-Président", vp_mail, vp_tel)]:
+        send_email_notification(db, m_addr, subject, body, recipient_name=f"{lbl} FECODAS", action_url=action_url, related_entity=related_entity)
+        send_whatsapp_notification(db, p_addr, body, recipient_name=f"{lbl} FECODAS", subject=subject, action_url=action_url, related_entity=related_entity)
+
+
+@router.post("/member/{profile_id}/card-step1")
+def validate_member_card_step1(
+    profile_id: int,
+    payload: ValidationDecisionRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Étape 1 validation carte de membre :
+    - Carte Nationale / DTN / Coach National / Président de Ligue / Médical / Staff : validée par SG ou SG Adjoint -> passe à Présidence (Étape 2)
+    - Carte de Membre de Ligue : validée par Président de la Ligue -> passe au SG National (Étape 2) + avise la Présidence
+    """
+    require_write_access(user)
+    profile = (
+        db.query(MemberProfile)
+        .options(joinedload(MemberProfile.user))
+        .filter(MemberProfile.id == profile_id)
+        .first()
+    )
+    if not profile or not profile.user:
+        raise HTTPException(status_code=404, detail="Membre introuvable.")
+
+    wf_type = _card_workflow_type(profile.user.role, profile)
+    if wf_type == "presidency":
+        raise HTTPException(status_code=403, detail="La carte du Président et du Vice-Président doit être validée par l'Admin Système.")
+    if wf_type == "sg_level":
+        raise HTTPException(status_code=400, detail="La carte du SG ou SG Adjoint est validée directement par le Président ou le Vice-Président.")
+
+    is_pres_or_vp = user.role in ("president", "vice_president", "admin_systeme")
+    if wf_type == "league_member":
+        if not is_pres_or_vp:
+            if user.role != "president_ligue":
+                raise HTTPException(status_code=403, detail="Pour une carte de membre de ligue, la 1ère validation appartient au Président de la Ligue.")
+            if user.profile and user.profile.league_name and profile.league_name and user.profile.league_name != profile.league_name:
+                raise HTTPException(status_code=403, detail=f"Vous ne pouvez valider que les membres de votre ligue ({user.profile.league_name}).")
+    else:
+        if not is_pres_or_vp and user.role not in ("secretaire_general", "secretaire_general_adjoint"):
+            raise HTTPException(status_code=403, detail="La 1ère validation de cette carte de membre appartient au Secrétaire Général (SG) ou au SG Adjoint.")
+
+    now = datetime.now(timezone.utc)
+    full_name = f"{profile.first_name} {profile.last_name}".strip()
+    if payload.decision == "reject":
+        reason = (payload.comment or "Refusé à la 1ère étape de validation de la carte de membre.").strip()
+        profile.card_validation_status = "rejected"
+        profile.license_status = "rejected"
+        profile.card_step1_by = user.id
+        profile.card_step1_at = now
+        profile.card_step1_comment = reason
+        notify_member(
+            db, profile,
+            "[FECODAS] Refus de votre demande de carte de membre (Étape 1)",
+            f"Bonjour {profile.first_name}, votre demande de carte de membre a été refusée par {_actor_label(user)}.\nMotif : {reason}",
+            related_entity=f"member_card:{profile.id}",
+        )
+        db.add(AuditLog(
+            actor_user_id=user.id, actor_name=_actor_label(user), actor_role=user.role,
+            action="MEMBER_CARD_STEP1_REJECTED", target_type="member_profile", target_id=str(profile.id),
+            details=f"Carte #{profile.id} ({full_name}) refusée à l'Étape 1. Motif : {reason}",
+            ip_address=request.client.host if request.client else None,
+        ))
+        db.commit()
+        return {"profile_id": profile.id, "card_validation_status": profile.card_validation_status, "card_workflow_type": wf_type}
+
+    profile.card_step1_by = user.id
+    profile.card_step1_at = now
+    profile.card_step1_comment = payload.comment or f"1ère validation approuvée par {_actor_label(user)}."
+    profile.card_validation_status = "pending_card_step2"
+    profile.license_status = "pending_step2"
+
+    if wf_type == "league_member":
+        # Notify SG National + notify BOTH Presidents
+        sg_mail = get_setting(db, "sg_email", settings.SG_EMAIL)
+        sg_tel = get_setting(db, "sg_phone", settings.SG_PHONE)
+        msg_sg = (
+            f"Carte de membre de ligue ({profile.league_name or 'Ligue'}) — 1ère validation OK par {_actor_label(user)} :\n"
+            f"- Membre : {full_name} ({profile.federation_function or profile.sub_category})\n"
+            f"Merci d'effectuer la 2ème validation (SG National) sur le portail FECODAS."
+        )
+        send_email_notification(db, sg_mail, f"[FECODAS] 2ème validation (SG National) — Carte Ligue de {full_name}", msg_sg, recipient_name="Secrétaire Général National", related_entity=f"member_card:{profile.id}")
+        send_whatsapp_notification(db, sg_tel, msg_sg, recipient_name="Secrétaire Général National", subject=f"2ème validation carte {full_name}", related_entity=f"member_card:{profile.id}")
+        _notify_both_presidents(
+            db,
+            f"[FECODAS] Avis Présidence — Carte de ligue {full_name} (Étape 1 validée)",
+            f"La demande de carte de membre de ligue de {full_name} ({profile.league_name or 'Province'}) a été validée en Étape 1 par {_actor_label(user)} et transmise au SG National.",
+            related_entity=f"member_card:{profile.id}",
+        )
+    else:
+        # National official -> Step 2 is President or Vice-President
+        _notify_both_presidents(
+            db,
+            f"[FECODAS] 2ème validation Présidence requise — Carte membre de {full_name}",
+            (
+                f"La carte de membre de {full_name} ({profile.federation_function or profile.sub_category}) a reçu la 1ère validation par {_actor_label(user)}.\n"
+                f"Votre validation finale (Président ou Vice-Président) est requise pour rendre sa carte visible et active."
+            ),
+            related_entity=f"member_card:{profile.id}",
+        )
+
+    db.add(AuditLog(
+        actor_user_id=user.id, actor_name=_actor_label(user), actor_role=user.role,
+        action="MEMBER_CARD_STEP1_APPROVED", target_type="member_profile", target_id=str(profile.id),
+        details=f"Carte #{profile.id} ({full_name}, {wf_type}) validée Étape 1 → pending_card_step2.",
+        ip_address=request.client.host if request.client else None,
+    ))
+    db.commit()
+    return {"profile_id": profile.id, "card_validation_status": profile.card_validation_status, "card_workflow_type": wf_type}
+
+
+@router.post("/member/{profile_id}/card-step2")
+def validate_member_card_step2(
+    profile_id: int,
+    payload: ValidationDecisionRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Étape 2 validation carte de membre :
+    - Carte de Membre de Ligue : validée par SG National -> avise la Présidence (passe à pending_presidency pour visibilité par Président/VP)
+    - Carte Nationale / DTN / Coach National / Président de Ligue / Médical / Staff / SG / SG Adjoint : validée par Président ou Vice-Président -> Carte visible & active !
+    """
+    require_write_access(user)
+    profile = (
+        db.query(MemberProfile)
+        .options(joinedload(MemberProfile.user))
+        .filter(MemberProfile.id == profile_id)
+        .first()
+    )
+    if not profile or not profile.user:
+        raise HTTPException(status_code=404, detail="Membre introuvable.")
+
+    wf_type = _card_workflow_type(profile.user.role, profile)
+    if wf_type == "presidency":
+        raise HTTPException(status_code=403, detail="La carte du Président et du Vice-Président doit être validée par l'Admin Système.")
+
+    now = datetime.now(timezone.utc)
+    full_name = f"{profile.first_name} {profile.last_name}".strip()
+    is_pres_or_vp = user.role in ("president", "vice_president", "admin_systeme")
+
+    if wf_type == "league_member" and not is_pres_or_vp:
+        # League member Step 2 = SG National -> notifies Presidency for final visibility!
+        if user.role != "secretaire_general":
+            raise HTTPException(status_code=403, detail="La 2ème validation d'une carte de membre de ligue appartient au Secrétaire Général National (SG).")
+        if profile.card_validation_status == "pending_card_step1":
+            raise HTTPException(status_code=400, detail="La 1ère validation par le Président de la Ligue doit être effectuée avant la 2ème validation par le SG National.")
+
+        if payload.decision == "reject":
+            reason = (payload.comment or "Refusé par le SG National (Étape 2).").strip()
+            profile.card_validation_status = "rejected"
+            profile.license_status = "rejected"
+            profile.card_step2_by = user.id
+            profile.card_step2_at = now
+            profile.card_step2_comment = reason
+            notify_member(
+                db, profile,
+                "[FECODAS] Refus de votre carte de membre de ligue (SG National)",
+                f"Bonjour {profile.first_name}, votre demande de carte de membre a été refusée par le SG National.\nMotif : {reason}",
+                related_entity=f"member_card:{profile.id}",
+            )
+            db.commit()
+            return {"profile_id": profile.id, "card_validation_status": profile.card_validation_status, "card_workflow_type": wf_type}
+
+        profile.card_step2_by = user.id
+        profile.card_step2_at = now
+        profile.card_step2_comment = payload.comment or f"2ème validation SG National effectuée par {_actor_label(user)}."
+        profile.card_validation_status = "pending_presidency"
+        profile.license_status = "pending_step2"
+
+        _notify_both_presidents(
+            db,
+            f"[FECODAS] Avis Présidence — Carte de ligue {full_name} validée par SG National",
+            (
+                f"La carte de membre de ligue de {full_name} ({profile.league_name or 'Province'}) a été validée :\n"
+                f"1. Président de la Ligue ✓\n"
+                f"2. Secrétaire Général National ({_actor_label(user)}) ✓\n\n"
+                f"Votre validation finale (Président ou Vice-Président) est requise pour débloquer la visibilité de la carte."
+            ),
+            related_entity=f"member_card:{profile.id}",
+        )
+        db.add(AuditLog(
+            actor_user_id=user.id, actor_name=_actor_label(user), actor_role=user.role,
+            action="MEMBER_CARD_STEP2_SG_APPROVED", target_type="member_profile", target_id=str(profile.id),
+            details=f"Carte ligue #{profile.id} ({full_name}) validée Étape 2 par SG National → Présidence avisée (pending_presidency).",
+            ip_address=request.client.host if request.client else None,
+        ))
+        db.commit()
+        return {"profile_id": profile.id, "card_validation_status": profile.card_validation_status, "card_workflow_type": wf_type}
+
+    # For national_official, sg_level, or President/VP final visa on league_member: ONLY President or Vice-President!
+    if not is_pres_or_vp:
+        raise HTTPException(status_code=403, detail="La validation finale (visibilité de la carte) appartient exclusivement au Président ou au Vice-Président.")
+    if wf_type == "national_official" and profile.card_validation_status == "pending_card_step1" and user.role != "admin_systeme":
+        raise HTTPException(status_code=400, detail="La 1ère validation par le SG ou SG Adjoint doit être effectuée avant la 2ème validation par la Présidence.")
+
+    if payload.decision == "reject":
+        reason = (payload.comment or "Refusé par la Présidence.").strip()
+        profile.card_validation_status = "rejected"
+        profile.license_status = "rejected"
+        profile.card_step2_by = user.id
+        profile.card_step2_at = now
+        profile.card_step2_comment = reason
+        notify_member(
+            db, profile,
+            "[FECODAS] Refus de votre carte de membre",
+            f"Bonjour {profile.first_name}, votre demande de carte de membre a été refusée par {_actor_label(user)}.\nMotif : {reason}",
+            related_entity=f"member_card:{profile.id}",
+        )
+        db.commit()
+        return {"profile_id": profile.id, "card_validation_status": profile.card_validation_status, "card_workflow_type": wf_type}
+
+    # Final Presidency Approval -> card becomes VISIBLE & ACTIVE!
+    target_u = profile.user
+    if target_u.account_status == "pending_approval" and target_u.requested_role:
+        target_u.role = target_u.requested_role
+        target_u.requested_role = None
+        target_u.account_status = "active"
+        target_u.validator_approved = True
+        target_u.validator_approved_by = user.id
+        target_u.validator_approved_at = now
+
+    profile.card_validation_status = "approved"
+    profile.license_status = "approved"
+    profile.card_presidency_validated_by = user.id
+    profile.card_presidency_validated_at = now
+    if not profile.card_step2_at:
+        profile.card_step2_by = user.id
+        profile.card_step2_at = now
+        profile.card_step2_comment = payload.comment or f"Validée par {_actor_label(user)}."
+    if target_u.role in ("president", "vice_president", "secretaire_general"):
+        profile.license_valid_until = None
+    else:
+        profile.license_valid_until = date.today() + timedelta(days=365)
+    if target_u.role != "danseur":
+        ensure_official_matricule(db, profile)
+
+    notify_member(
+        db, profile,
+        "[FECODAS] Votre carte officielle de membre est validée et visible !",
+        f"Bonjour {profile.first_name}, votre carte officielle de membre FECODAS a été validée par {_actor_label(user)}. Elle est désormais visible et téléchargeable dans l'onglet « Ma Carte Mobile ».",
+        related_entity=f"member_card:{profile.id}",
+    )
+    db.add(AuditLog(
+        actor_user_id=user.id, actor_name=_actor_label(user), actor_role=user.role,
+        action="MEMBER_CARD_PRESIDENCY_APPROVED", target_type="member_profile", target_id=str(profile.id),
+        details=f"Carte #{profile.id} ({full_name}) validée définitivement par {_actor_label(user)} → visible & active.",
+        ip_address=request.client.host if request.client else None,
+    ))
+    db.commit()
+    return {
+        "profile_id": profile.id,
+        "card_validation_status": profile.card_validation_status,
+        "license_status": profile.license_status,
+        "official_matricule": profile.official_matricule,
+        "card_visible": True,
+    }
+
+
 @router.post("/member/{profile_id}/card-decision")
 def validate_or_invalidate_member_card(
     profile_id: int,
@@ -715,15 +1034,13 @@ def validate_or_invalidate_member_card(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Allows President, Vice-President, or any member granted `can_validate_member_cards` to validate or invalidate a member card."""
+    """
+    Validate, refuse, or invalidate a member card enforcing the exact 4-tier FECODAS hierarchy:
+    - Président / Vice-Président cards: ONLY Admin Système (`admin_systeme`)
+    - SG / SG Adjoint cards: ONLY Président or Vice-Président (or Admin Système)
+    - National / League cards: President/VP (or member granted `can_validate_member_cards` for invalidation/refusal)
+    """
     require_write_access(user)
-    is_top = user.role in ("president", "vice_president")
-    if not is_top and not bool(user.can_validate_member_cards):
-        raise HTTPException(
-            status_code=403,
-            detail="Droit refusé : le Président ou le Vice-Président doit vous attribuer le droit de validation des cartes de membre.",
-        )
-
     profile = (
         db.query(MemberProfile)
         .options(joinedload(MemberProfile.user))
@@ -732,12 +1049,39 @@ def validate_or_invalidate_member_card(
     )
     if not profile:
         raise HTTPException(status_code=404, detail="Membre introuvable.")
-    target_role = profile.user.role if profile.user else "danseur"
-    if not is_top and target_role in ("president", "vice_president"):
-        raise HTTPException(status_code=403, detail="Impossible de modifier la carte de la Présidence ou Vice-Présidence.")
 
+    target_role = profile.user.role if profile.user else "danseur"
+    wf_type = _card_workflow_type(target_role, profile)
+    is_sys_admin = user.role == "admin_systeme"
+    is_pres_or_vp = user.role in ("president", "vice_president")
+
+    # Tier 1: President & Vice-President cards -> ONLY Admin Système!
+    if wf_type == "presidency":
+        if not is_sys_admin:
+            raise HTTPException(
+                status_code=403,
+                detail="La carte du Président et du Vice-Président doit être validée ou invalidée exclusivement par l'Admin Système.",
+            )
+    # Tier 2: SG & SG Adjoint -> ONLY President or Vice-President (or Admin Système)!
+    elif wf_type == "sg_level":
+        if not (is_pres_or_vp or is_sys_admin):
+            raise HTTPException(
+                status_code=403,
+                detail="La carte du Secrétaire Général (SG) et de son Adjoint doit être validée exclusivement par le Président ou le Vice-Président.",
+            )
+    else:
+        if not (is_pres_or_vp or is_sys_admin or bool(user.can_validate_member_cards)):
+            raise HTTPException(
+                status_code=403,
+                detail="Droit refusé : le Président ou le Vice-Président doit vous attribuer le droit de validation des cartes de membre.",
+            )
+
+    now = datetime.now(timezone.utc)
     if payload.decision == "validate":
         profile.license_status = "approved"
+        profile.card_validation_status = "approved"
+        profile.card_presidency_validated_by = user.id
+        profile.card_presidency_validated_at = now
         if target_role in ("president", "vice_president", "secretaire_general"):
             profile.license_valid_until = None
         else:
@@ -750,12 +1094,14 @@ def validate_or_invalidate_member_card(
     elif payload.decision == "refuse":
         reason = (payload.comment or "Demande de carte non conforme.").strip()
         profile.license_status = "rejected"
+        profile.card_validation_status = "rejected"
         action = "MEMBER_CARD_REFUSED"
         msg = f"Bonjour {profile.first_name}, votre demande de carte de membre FECODAS a été REFUSÉE par {_actor_label(user)}.\nMotif du refus : {reason}"
         subj = "[FECODAS] Refus de votre demande de carte de membre — Motif"
     else:
         reason = (payload.comment or "Décision fédérale").strip()
         profile.license_status = "revoked"
+        profile.card_validation_status = "revoked"
         action = "MEMBER_CARD_INVALIDATED"
         msg = f"Bonjour {profile.first_name}, votre carte de membre FECODAS a été INVALIDÉE / SUSPENDUE par {_actor_label(user)}.\nMotif : {reason}"
         subj = "[FECODAS] Invalidation de votre carte de membre"
@@ -780,6 +1126,7 @@ def validate_or_invalidate_member_card(
     return {
         "profile_id": profile.id,
         "license_status": profile.license_status,
+        "card_validation_status": profile.card_validation_status,
         "official_matricule": profile.official_matricule,
         "valid_until": profile.license_valid_until.isoformat() if profile.license_valid_until else None,
     }
@@ -945,15 +1292,20 @@ def execute_direct_validation_link(
 
 
 def _dancer_payment_cleared(db: Session, user: User, profile: MemberProfile):
-    """Dancers/Artists cannot download their license until validated AND payment is confirmed."""
+    """
+    Visibility & download lock:
+    - Dancers/Artists: cannot view active QR or download license until validated AND payment confirmed.
+    - Officials/Members: card is NOT visible/downloadable until validated by President/VP (or Admin Système for Pres/VP)!
+    """
     approved_app = (
         db.query(LicenseApplication)
         .filter(LicenseApplication.profile_id == profile.id, LicenseApplication.status == "approved")
         .order_by(LicenseApplication.president_validated_at.desc())
         .first()
     )
-    if user.role != "danseur" and profile.profile_category != "danseur":
-        return True, approved_app
+    if user.role != "danseur" or profile.profile_category != "danseur":
+        card_ok = (profile.card_validation_status == "approved") and (profile.license_status == "approved")
+        return card_ok, approved_app
 
     has_paid_app = bool(
         approved_app
@@ -989,6 +1341,13 @@ def get_my_mobile_card(user: User = Depends(get_current_user), db: Session = Dep
         raise HTTPException(status_code=404, detail="Profil introuvable.")
 
     can_download, _ = _dancer_payment_cleared(db, user, profile)
+    wf_type = _card_workflow_type(user.role, profile)
+    is_athlete = wf_type == "athlete"
+    stage_label = (
+        "Paiement requis pour activer la licence"
+        if (is_athlete and not can_download)
+        else _card_stage_label(wf_type, profile.card_validation_status)
+    )
 
     card_code = profile.license_number or profile.official_matricule or f"FCD-MEM-{profile.id:04d}"
     encoded = urllib.parse.quote(card_code, safe="")
@@ -1015,13 +1374,17 @@ def get_my_mobile_card(user: User = Depends(get_current_user), db: Session = Dep
         "card_type": "official_member" if profile.profile_category != "danseur" else "athlete_license",
         "is_direction_national": is_direction,
         "no_expiry": no_expiry,
+        "card_visible": can_download,
         "can_download_license": can_download,
-        "payment_required": not can_download,
-        "card_code": card_code if can_download else "PAIEMENT REQUIS",
+        "payment_required": is_athlete and (not can_download),
+        "card_validation_status": profile.card_validation_status,
+        "card_workflow_type": wf_type,
+        "card_validation_stage_label": stage_label,
+        "card_code": card_code if can_download else ("PAIEMENT REQUIS" if is_athlete else "EN COURS DE VALIDATION"),
         "license_number": profile.license_number if can_download else None,
-        "official_matricule": profile.official_matricule,
+        "official_matricule": profile.official_matricule if can_download else None,
         "license_status": profile.license_status,
-        "validator_approved": bool(user.validator_approved or user.role in ("president", "vice_president")),
+        "validator_approved": bool(user.validator_approved or user.role in ("president", "vice_president", "admin_systeme")),
         "full_name": f"{profile.first_name} {profile.last_name}".strip(),
         "athlete_nickname": profile.athlete_nickname,
         "category": profile.profile_category,

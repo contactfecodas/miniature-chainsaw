@@ -712,6 +712,11 @@ window.ViewsCore = {
             </div>
 
             <div class="license-visual" style="position:relative;overflow:hidden;">
+              ${((profile.profile_category !== 'danseur' && profile.card_validation_status !== 'approved') || (profile.profile_category === 'danseur' && profile.license_status !== 'approved')) ? `
+                <div style="position:absolute;top:0;bottom:0;left:50%;transform:translateX(-50%);width:48px;background:linear-gradient(180deg,rgba(214,40,57,0.94),rgba(153,27,27,0.96));border-left:2px solid #FDE68A;border-right:2px solid #FDE68A;display:flex;align-items:center;justify-content:center;z-index:10;box-shadow:0 0 18px rgba(0,0,0,0.45);pointer-events:none;">
+                  <span style="writing-mode:vertical-rl;transform:rotate(180deg);color:#FFFFFF;font-weight:900;font-size:0.78rem;letter-spacing:2.2px;text-transform:uppercase;white-space:nowrap;">EN COURS DE VALIDATION</span>
+                </div>
+              ` : ''}
               <img src="/static/icons/fecodas-stamp-light.png" alt="Cachet FECODAS" style="position:absolute;right:12px;bottom:10px;width:74px;height:74px;opacity:0.85;pointer-events:none;" />
               <div style="font-size:0.65rem;color:#FDE68A;font-weight:800;letter-spacing:0.5px;border-bottom:1px solid rgba(255,255,255,0.16);padding-bottom:6px;margin-bottom:10px;">
                 RÉPUBLIQUE DÉMOCRATIQUE DU CONGO • MINISTÈRE DES SPORTS ET LOISIRS
@@ -1726,7 +1731,9 @@ window.ViewsCore = {
     const isOfficial = card.card_type === 'official_member';
     const isDirectionNational = !!card.is_direction_national || card.category === 'direction';
     const noExpiry = !!card.no_expiry || ['president', 'vice_president', 'secretaire_general'].includes(card.role);
-    const canDownload = card.can_download_license !== false;
+    const canDownload = card.can_download_license !== false && card.card_visible !== false;
+    const isPaymentLocked = !!card.payment_required;
+    const stageLabel = card.card_validation_stage_label || 'En cours de validation';
     const countryHeader = card.country_header || 'RÉPUBLIQUE DÉMOCRATIQUE DU CONGO';
     const ministryHeader = card.ministry_header || 'MINISTÈRE DES SPORTS ET LOISIRS';
     const cleanFunction = (card.function || card.sub_category || t('role_' + card.role))
@@ -1738,13 +1745,20 @@ window.ViewsCore = {
       ${fromCache ? `<div class="alert alert-warn">📴 Mode hors-ligne : affichage de votre carte enregistrée en mémoire locale du téléphone.</div>` : ''}
       ${!canDownload ? `
         <div class="alert alert-danger" style="max-width:460px;margin:0 auto 14px;">
-          <b>🔒 Téléchargement de licence verrouillé — Paiement requis</b><br/>
-          Un danseur / artiste ne peut pas télécharger sa licence (PDF ou Image) tant que son dossier n'est pas validé et son <b>paiement confirmé</b> par la Trésorerie FECODAS.
+          <b>🔒 ${isPaymentLocked ? 'Téléchargement de licence verrouillé — Paiement requis' : 'Carte en cours de validation — Visibilité bloquée'}</b><br/>
+          ${isPaymentLocked
+            ? 'Un danseur / artiste ne peut pas télécharger sa licence (PDF ou Image) tant que son dossier n\'est pas validé et son <b>paiement confirmé</b> par la Trésorerie FECODAS.'
+            : `<b>Statut actuel :</b> ${esc(stageLabel)}.<br/>La visibilité et le téléchargement de la carte ne sont débloqués qu'après validation finale par le <b>Président ou le Vice-Président</b> (ou l'<b>Admin Système</b> pour la Présidence).`}
         </div>
       ` : ''}
 
       <div style="max-width:460px;margin:0 auto;">
-        <div class="license-visual" id="mobile-wallet-card" style="padding:20px;box-shadow:var(--shadow-lg);">
+        <div class="license-visual" id="mobile-wallet-card" style="padding:20px;box-shadow:var(--shadow-lg);position:relative;overflow:hidden;">
+          ${!canDownload ? `
+            <div style="position:absolute;top:0;bottom:0;left:50%;transform:translateX(-50%);width:56px;background:linear-gradient(180deg,rgba(214,40,57,0.95),rgba(153,27,27,0.97));border-left:2.5px solid #FDE68A;border-right:2.5px solid #FDE68A;display:flex;align-items:center;justify-content:center;z-index:12;box-shadow:0 0 24px rgba(0,0,0,0.55);pointer-events:none;">
+              <span style="writing-mode:vertical-rl;transform:rotate(180deg);color:#FFFFFF;font-weight:900;font-size:0.95rem;letter-spacing:3px;text-transform:uppercase;white-space:nowrap;">EN COURS DE VALIDATION</span>
+            </div>
+          ` : ''}
           <div style="text-align:center;border-bottom:1px solid rgba(255,255,255,0.22);padding-bottom:8px;margin-bottom:10px;">
             <div style="font-size:0.7rem;color:#FDE68A;font-weight:800;letter-spacing:0.7px;">${esc(countryHeader)}</div>
             <div style="font-size:0.66rem;color:#FFFFFF;font-weight:700;letter-spacing:0.5px;margin-top:1px;">${esc(ministryHeader)}</div>
@@ -1757,12 +1771,12 @@ window.ViewsCore = {
                 <div style="font-size:0.68rem;color:#CBD5E1;">FECODAS • Affiliée WDSF</div>
               </div>
             </div>
-            <span class="badge ${canDownload && (card.license_status === 'approved' || card.official_matricule) ? 'badge-green' : 'badge-gold'}">
-              ${canDownload && (card.license_status === 'approved' || card.official_matricule) ? '✓ ACTIVE' : '🔒 PAIEMENT REQUIS'}
+            <span class="badge ${canDownload ? 'badge-green' : 'badge-gold'}">
+              ${canDownload ? '✓ ACTIVE' : (isPaymentLocked ? '🔒 PAIEMENT REQUIS' : '⏳ EN COURS DE VALIDATION')}
             </span>
           </div>
 
-          <div style="display:flex;gap:14px;align-items:center;">
+          <div style="display:flex;gap:14px;align-items:center;${!canDownload ? 'opacity:0.55;filter:blur(0.6px);' : ''}">
             ${card.photo_url
               ? `<img src="${esc(card.photo_url)}" class="avatar" style="width:86px;height:96px;" alt="Photo" />`
               : `<div class="avatar" style="width:86px;height:96px;">${esc(card.full_name.slice(0, 2).toUpperCase())}</div>`}
@@ -1774,14 +1788,14 @@ window.ViewsCore = {
             </div>
           </div>
 
-          <div style="background:rgba(255,255,255,0.1);border-radius:10px;padding:10px 12px;margin-top:14px;">
+          <div style="background:rgba(255,255,255,0.1);border-radius:10px;padding:10px 12px;margin-top:14px;${!canDownload ? 'opacity:0.55;' : ''}">
             <div style="font-size:0.7rem;color:#CBD5E1;text-transform:uppercase;">${codeLabel}</div>
-            <div class="license-num" style="font-size:1.08rem;word-break:break-all;">${esc(canDownload ? card.card_code : 'EN ATTENTE DE PAIEMENT')}</div>
+            <div class="license-num" style="font-size:1.08rem;word-break:break-all;">${esc(canDownload ? card.card_code : (isPaymentLocked ? 'EN ATTENTE DE PAIEMENT' : 'EN COURS DE VALIDATION'))}</div>
             ${card.official_matricule && card.license_number ? `<div style="font-size:0.76rem;color:#FDE68A;">Matricule : ${esc(card.official_matricule)}</div>` : ''}
             ${card.wdsf_license_id ? `<div style="font-size:0.76rem;color:#E2E8F0;">ID WDSF : ${esc(card.wdsf_license_id)}</div>` : ''}
           </div>
 
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:14px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:14px;${!canDownload ? 'opacity:0.55;' : ''}">
             <div style="font-size:0.78rem;color:#E2E8F0;line-height:1.65;flex:1;min-width:0;">
               ${isDirectionNational ? `
                 <div><b>Instance :</b> Direction Nationale FECODAS</div>
@@ -1792,10 +1806,10 @@ window.ViewsCore = {
                 ${(card.disciplines && card.disciplines.length) ? `<div><b>Disciplines :</b> ${esc(card.disciplines.join(', '))}</div>` : ''}
               `}
               ${!noExpiry && card.valid_until && canDownload ? `<div><b>Validité (1 an) :</b> jusqu'au ${fmtDate(card.valid_until)}</div>` : ''}
-              ${isOfficial && !isDirectionNational ? `<div><b>Validation :</b> ${card.validator_approved ? '✓ Compte validé' : '⏳ En attente'}</div>` : ''}
+              ${isOfficial && !isDirectionNational ? `<div><b>Validation :</b> ${canDownload ? '✓ Validée Présidence' : esc(stageLabel)}</div>` : ''}
             </div>
             <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
-              <img src="/static/icons/fecodas-stamp-light.png" alt="Cachet Officiel FECODAS" style="width:78px;height:78px;object-fit:contain;opacity:${canDownload ? '0.92' : '0.35'};filter:drop-shadow(0 2px 4px rgba(0,0,0,0.35));" />
+              <img src="/static/icons/fecodas-stamp-light.png" alt="Cachet Officiel FECODAS" style="width:78px;height:78px;object-fit:contain;opacity:${canDownload ? '0.92' : '0.3'};filter:drop-shadow(0 2px 4px rgba(0,0,0,0.35));" />
               ${canDownload && card.qr_data_uri ? `
                 <div style="background:#FFF;padding:6px;border-radius:10px;text-align:center;">
                   <img id="mobile-card-qr" src="${card.qr_data_uri}" style="width:88px;height:88px;display:block;" alt="QR Code" />
@@ -1804,7 +1818,7 @@ window.ViewsCore = {
               ` : `
                 <div style="background:rgba(255,255,255,0.12);border:1px dashed #FDE68A;padding:12px 10px;border-radius:10px;text-align:center;width:96px;">
                   <div style="font-size:1.3rem;">🔒</div>
-                  <div style="color:#FDE68A;font-size:0.62rem;font-weight:800;margin-top:4px;">QR BLOQUÉ<br/>AVANT PAIEMENT</div>
+                  <div style="color:#FDE68A;font-size:0.6rem;font-weight:800;margin-top:4px;">${isPaymentLocked ? 'QR BLOQUÉ<br/>AVANT PAIEMENT' : 'EN COURS DE<br/>VALIDATION'}</div>
                 </div>
               `}
             </div>
@@ -1826,13 +1840,17 @@ window.ViewsCore = {
               <b>Astuce Smartphone (Android / iPhone) :</b> Ajoutez ce site sur l'écran d'accueil de votre téléphone (<i>Installer l'application</i> dans Chrome ou <i>Partager → Sur l'écran d'accueil</i> dans Safari) pour ouvrir votre carte FECODAS en 1 clic même sans connexion internet !
             </div>
           ` : `
-            <div class="card-title" style="margin-bottom:8px;">🔒 Finalisez votre paiement pour débloquer votre licence</div>
+            <div class="card-title" style="margin-bottom:8px;">🔒 ${isPaymentLocked ? 'Finalisez votre paiement pour débloquer votre licence' : 'Carte en cours de validation fédérale'}</div>
             <div class="card-subtitle" style="margin-bottom:12px;">
-              Une fois votre demande validée et votre paiement confirmé (virement bancaire EquityBCDC ou Mobile Money), votre numéro officiel FCD, votre QR Code et le téléchargement PDF / Image seront immédiatement activés.
+              ${isPaymentLocked
+                ? 'Une fois votre demande validée et votre paiement confirmé (virement bancaire EquityBCDC ou Mobile Money), votre numéro officiel FCD, votre QR Code et le téléchargement PDF / Image seront immédiatement activés.'
+                : `Étape actuelle : <b>${esc(stageLabel)}</b>. Votre carte officielle deviendra visible et téléchargeable dès la validation finale du Président ou du Vice-Président.`}
             </div>
             <div style="display:flex;flex-direction:column;gap:8px;">
-              <button class="btn btn-gold btn-block" type="button" onclick="navigate('finance')">💳 Passer au paiement (RIB EquityBCDC / Mobile Money)</button>
-              <button class="btn btn-outline btn-block" type="button" onclick="navigate('licenses')">🏅 Suivre ma demande de licence</button>
+              ${isPaymentLocked
+                ? `<button class="btn btn-gold btn-block" type="button" onclick="navigate('finance')">💳 Passer au paiement (RIB EquityBCDC / Mobile Money)</button>
+                   <button class="btn btn-outline btn-block" type="button" onclick="navigate('licenses')">🏅 Suivre ma demande de licence</button>`
+                : `<button class="btn btn-primary btn-block" type="button" onclick="ViewsCore.renderMobileCard(document.getElementById('page-content'))">🔄 Actualiser le statut de validation</button>`}
             </div>
           `}
         </div>

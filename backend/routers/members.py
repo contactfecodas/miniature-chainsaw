@@ -114,6 +114,7 @@ VALID_ROLES = (
     "tresorier",
     "president",
     "vice_president",
+    "admin_systeme",
     "staff_technique",
     "staff_medical",
     "juge",
@@ -178,6 +179,8 @@ def serialize_profile(p: MemberProfile, include_full_id: bool = False) -> dict:
         "license_number": p.license_number,
         "official_matricule": p.official_matricule,
         "license_status": p.license_status,
+        "card_validation_status": p.card_validation_status,
+        "card_visible": (p.card_validation_status == "approved" and p.license_status == "approved") if p.profile_category != "danseur" else (p.license_status == "approved"),
         "license_valid_until": p.license_valid_until.isoformat() if p.license_valid_until else None,
         "managed_club_id": p.user.managed_club_id if p.user else None,
         "managed_discipline_id": p.user.managed_discipline_id if p.user else None,
@@ -424,7 +427,7 @@ def _apply_member_visibility_scope(query, user: User):
 def _can_view_profile(user: User, target: MemberProfile) -> bool:
     if target.user_id == user.id:
         return True
-    if user.role in ("president", "vice_president"):
+    if user.role in ("president", "vice_president", "admin_systeme"):
         return True
     if user.role == "danseur":
         if user.can_validate_licenses or user.can_validate_member_cards:
@@ -536,6 +539,7 @@ def list_member_rights_file(
             "official_matricule": p.official_matricule,
             "license_number": p.license_number,
             "license_status": p.license_status,
+            "card_validation_status": p.card_validation_status,
         })
     return items
 
@@ -914,6 +918,9 @@ def approve_validator(
                 else ("direction" if target.role in ("president", "vice_president", "secretaire_general", "secretaire_general_adjoint", "tresorier", "observateur") else "staff_technique")
             )
         target.profile.license_status = "approved"
+        target.profile.card_validation_status = "approved"
+        target.profile.card_presidency_validated_by = admin.id
+        target.profile.card_presidency_validated_at = datetime.now(timezone.utc)
         # Validity rule: President, Vice-President & SG National have NO expiration duration; all others = 1 year
         if target.role in ("president", "vice_president", "secretaire_general"):
             target.profile.license_valid_until = None
@@ -923,6 +930,9 @@ def approve_validator(
         else:
             target.profile.license_valid_until = date.today() + timedelta(days=365)
         matricule = ensure_official_matricule(db, target.profile)
+    elif not payload.approved and target.profile:
+        target.profile.card_validation_status = "rejected"
+        target.profile.license_status = "rejected"
 
     if target.profile:
         can_validate_step1 = target.role in ("directeur_technique", "directeur_technique_adjoint", "coach_national")

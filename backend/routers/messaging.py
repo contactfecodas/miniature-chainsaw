@@ -181,14 +181,16 @@ def list_notification_outbox(
     can_val_step2 = is_write and (is_top or (user.role == "secretaire_general" and bool(user.validator_approved)))
     can_val_cards = is_write and (is_top or bool(user.can_validate_member_cards))
 
-    # Preload related license applications & accounts referenced in outbox so validators get direct Valider/Refuser buttons
-    lic_ids, acc_ids = set(), set()
+    # Preload related license applications, accounts & member cards referenced in outbox so validators get direct Valider/Refuser buttons
+    lic_ids, acc_ids, card_pids = set(), set(), set()
     for lg in logs:
         rel = lg.related_entity or ""
         if rel.startswith("license:") and rel.split(":", 1)[1].isdigit():
             lic_ids.add(int(rel.split(":", 1)[1]))
         elif rel.startswith("account:") and rel.split(":", 1)[1].isdigit():
             acc_ids.add(int(rel.split(":", 1)[1]))
+        elif rel.startswith("member_card:") and rel.split(":", 1)[1].isdigit():
+            card_pids.add(int(rel.split(":", 1)[1]))
 
     lic_map = {}
     if lic_ids:
@@ -209,6 +211,20 @@ def list_notification_outbox(
             .all()
         ):
             acc_map[u.id] = u
+
+    card_map = {}
+    if card_pids:
+        for p in (
+            db.query(MemberProfile)
+            .options(joinedload(MemberProfile.user))
+            .filter(MemberProfile.id.in_(card_pids))
+            .all()
+        ):
+            card_map[p.id] = p
+
+    is_sg_level = user.role in ("secretaire_general", "secretaire_general_adjoint")
+    is_league_pres = user.role == "president_ligue"
+    is_sys_admin = user.role == "admin_systeme"
 
     result = []
     for lg in logs:
@@ -236,19 +252,62 @@ def list_notification_outbox(
                         "member_name": m_name,
                         "label": "Validation Licence (Étape 2 — Nationale)",
                     }
+        elif rel.startswith("member_card:") and rel.split(":", 1)[1].isdigit():
+            prof = card_map.get(int(rel.split(":", 1)[1]))
+            if prof and prof.user and prof.card_validation_status not in ("approved", "rejected", "revoked", "none"):
+                m_name = f"{prof.first_name} {prof.last_name}".strip()
+                c_st = prof.card_validation_status
+                if c_st == "pending_card_step1" and (is_sg_level or is_league_pres or is_top):
+                    action_ctx = {
+                        "type": "member_card_step1",
+                        "target_id": prof.id,
+                        "profile_id": prof.id,
+                        "status": c_st,
+                        "member_name": m_name,
+                        "label": "Carte de Membre — 1ère Validation",
+                    }
+                elif c_st in ("pending_card_step2", "pending_presidency") and (is_top or is_sg_level):
+                    action_ctx = {
+                        "type": "member_card_step2",
+                        "target_id": prof.id,
+                        "profile_id": prof.id,
+                        "status": c_st,
+                        "member_name": m_name,
+                        "label": "Carte de Membre — 2ème Validation / Présidence",
+                    }
+                elif c_st == "pending_admin_systeme" and is_sys_admin:
+                    action_ctx = {
+                        "type": "member_card_presidency",
+                        "target_id": prof.id,
+                        "profile_id": prof.id,
+                        "status": c_st,
+                        "member_name": m_name,
+                        "label": "Validation Admin Système (Carte Présidence)",
+                    }
         elif rel.startswith("account:") and rel.split(":", 1)[1].isdigit():
             target_u = acc_map.get(int(rel.split(":", 1)[1]))
-            if target_u and target_u.account_status == "pending_approval" and (is_top or can_val_cards):
+            if target_u and target_u.account_status == "pending_approval" and (is_top or is_sg_level or is_league_pres or can_val_cards):
                 m_name = f"{target_u.profile.first_name} {target_u.profile.last_name}".strip() if target_u.profile else (target_u.email or target_u.phone)
-                action_ctx = {
-                    "type": "official_account",
-                    "target_id": target_u.id,
-                    "profile_id": target_u.profile.id if target_u.profile else None,
-                    "requested_role": target_u.requested_role or target_u.role,
-                    "status": target_u.account_status,
-                    "member_name": m_name,
-                    "label": f"Validation Compte / Carte Membre ({target_u.requested_role or target_u.role})",
-                }
+                c_st = target_u.profile.card_validation_status if target_u.profile else "pending_presidency"
+                if c_st == "pending_card_step1" and (is_sg_level or is_league_pres) and not is_top:
+                    action_ctx = {
+                        "type": "member_card_step1",
+                        "target_id": target_u.profile.id,
+                        "profile_id": target_u.profile.id,
+                        "status": c_st,
+                        "member_name": m_name,
+                        "label": "Carte de Membre — 1ère Validation",
+                    }
+                elif is_top or is_sys_admin:
+                    action_ctx = {
+                        "type": "official_account",
+                        "target_id": target_u.id,
+                        "profile_id": target_u.profile.id if target_u.profile else None,
+                        "requested_role": target_u.requested_role or target_u.role,
+                        "status": target_u.account_status,
+                        "member_name": m_name,
+                        "label": f"Validation Compte & Carte Membre ({target_u.requested_role or target_u.role})",
+                    }
 
         result.append({
             "id": lg.id,
