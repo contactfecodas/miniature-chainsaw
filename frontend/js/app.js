@@ -152,6 +152,7 @@ async function renderApp() {
               ${user.access_mode === 'read_only' ? ' • 🔒' : ''}
             </div>
           </div>
+          <button class="btn btn-outline btn-sm btn-block" style="background:rgba(255,255,255,0.08);color:#FDE68A;border-color:rgba(253,230,138,0.3);margin-bottom:6px;" onclick="forcePwaUpdate()">🔄 Mettre à jour l'App</button>
           <button class="btn btn-outline btn-sm btn-block" style="background:rgba(255,255,255,0.1);color:#FFF;border-color:rgba(255,255,255,0.2);" onclick="logout()">${esc(t('logout'))}</button>
         </div>
       </aside>
@@ -236,9 +237,38 @@ window.addEventListener('beforeinstallprompt', (e) => {
   if (btn) btn.classList.remove('hidden');
 });
 
+async function forcePwaUpdate() {
+  try {
+    if ('caches' in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    }
+    if ('serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((r) => r.update().catch(() => {})));
+    }
+  } catch {}
+  window.location.reload();
+}
+window.forcePwaUpdate = forcePwaUpdate;
+
 if ('serviceWorker' in navigator) {
+  let reloadingForSw = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloadingForSw) return;
+    reloadingForSw = true;
+    window.location.reload();
+  });
+
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
+    navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then((reg) => {
+      reg.update().catch(() => {});
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+          reg.update().catch(() => {});
+        }
+      });
+    }).catch(() => {});
   });
 }
 

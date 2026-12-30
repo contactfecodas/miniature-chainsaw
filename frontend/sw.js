@@ -1,16 +1,16 @@
-const CACHE_NAME = 'fecodas-pwa-v23';
+const CACHE_NAME = 'fecodas-pwa-v24';
 const APP_SHELL = [
   '/',
   '/manifest.json',
-  '/static/css/styles.css',
+  '/static/css/styles.css?v=24',
   '/static/icons/fecodas-logo.svg',
   '/static/icons/fecodas-stamp.png',
   '/static/icons/fecodas-stamp-light.png',
-  '/static/js/i18n.js',
-  '/static/js/api.js',
-  '/static/js/views-core.js',
-  '/static/js/views-modules.js',
-  '/static/js/app.js'
+  '/static/js/i18n.js?v=24',
+  '/static/js/api.js?v=24',
+  '/static/js/views-core.js?v=24',
+  '/static/js/views-modules.js?v=24',
+  '/static/js/app.js?v=24'
 ];
 
 self.addEventListener('install', (event) => {
@@ -29,6 +29,12 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
+
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET') return;
@@ -38,7 +44,7 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(event.request)
         .then((res) => {
-          if (res.ok && (url.pathname.includes('/catalog') || url.pathname.includes('/events'))) {
+          if (res.ok && (url.pathname.includes('/catalog') || url.pathname.includes('/events') || url.pathname.includes('/my-card'))) {
             const copy = res.clone();
             caches.open(CACHE_NAME).then((c) => c.put(event.request, copy));
           }
@@ -52,19 +58,17 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Stale-while-revalidate for static PWA assets
+  // Network-first (no-cache) for HTML/JS/CSS/manifest so installed PWA ALWAYS gets updates immediately when online,
+  // with automatic offline fallback to cached app shell!
   event.respondWith(
-    caches.match(event.request).then((cached) => {
-      const networkFetch = fetch(event.request)
-        .then((res) => {
-          if (res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put(event.request, copy));
-          }
-          return res;
-        })
-        .catch(() => cached);
-      return cached || networkFetch;
-    })
+    fetch(event.request, { cache: 'no-cache' })
+      .then((res) => {
+        if (res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((c) => c.put(event.request, copy));
+        }
+        return res;
+      })
+      .catch(() => caches.match(event.request).then((cached) => cached || caches.match('/')))
   );
 });

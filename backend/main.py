@@ -57,21 +57,28 @@ if FRONTEND_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="frontend_static")
 
 
+NO_CACHE_HEADERS = {
+    "Cache-Control": "no-cache, no-store, must-revalidate",
+    "Pragma": "no-cache",
+    "Expires": "0",
+}
+
+
 @app.get("/api/health")
 def health_check():
-    return {"status": "ok", "app": settings.APP_NAME, "version": "1.0.0"}
+    return {"status": "ok", "app": settings.APP_NAME, "version": "1.24.0"}
 
 
 @app.get("/manifest.json")
 def pwa_manifest():
-    return FileResponse(str(FRONTEND_DIR / "manifest.json"), media_type="application/manifest+json")
+    return FileResponse(str(FRONTEND_DIR / "manifest.json"), media_type="application/manifest+json", headers=NO_CACHE_HEADERS)
 
 
 @app.get("/sw.js")
 def pwa_service_worker():
-    return FileResponse(str(FRONTEND_DIR / "sw.js"), media_type="application/javascript")
+    return FileResponse(str(FRONTEND_DIR / "sw.js"), media_type="application/javascript", headers=NO_CACHE_HEADERS)
 
 
 @app.get("/")
 def serve_index():
-    return FileResponse(str(FRONTEND_DIR / "index.html"), media_type="text/html; charset=utf-8")
+    return FileResponse(str(FRONTEND_DIR / "index.html"), media_type="text/html; charset=utf-8", headers=NO_CACHE_HEADERS)
