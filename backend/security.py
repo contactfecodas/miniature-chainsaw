@@ -262,6 +262,27 @@ def require_admin(user=Depends(get_current_user)):
     return user
 
 
+def require_treasury_viewer(user=Depends(get_current_user)):
+    """Only Admins, Président, Vice-Président, and Secrétaire Général (SG) can view Treasury."""
+    if not getattr(user, "is_admin", False) and user.role not in ("president", "vice_president", "secretaire_general"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Accès à la Trésorerie réservé aux Administrateurs, au Président, au Vice-Président et au Secrétaire Général (SG).",
+        )
+    return user
+
+
+def require_treasury_manager(user=Depends(get_current_user)):
+    """Only Admins, Président, and Vice-Président can record/validate Treasury payments & expenses."""
+    if not getattr(user, "is_admin", False) and user.role not in ("president", "vice_president"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Modification de la Trésorerie réservée aux Administrateurs, au Président et au Vice-Président.",
+        )
+    require_write_access(user)
+    return user
+
+
 def require_roles(*allowed_roles: str, write_required: bool = False, validator_required: bool = False):
     def dependency(user=Depends(get_current_user)):
         if not getattr(user, "is_admin", False) and user.role not in allowed_roles:

@@ -194,11 +194,14 @@ def test_self_registration_official_approval_and_sequential_validation(client):
     r_s2 = client.post(f"/api/licenses/{app_id}/validate-step2", headers=h_sg, json={"decision": "approve", "comment": "Confirmé par SG"})
     assert r_s2.status_code == 200 and r_s2.json()["status"] == "awaiting_payment"
 
-    # Step 3: Paiements & Trésorerie is STRICTLY Admin-only (Toussaint MATETA = h_vp)!
-    # Non-admins (Dancer, SG, Treasurer, non-admin President) get 403 on /api/finance/*
-    for non_adm in (h_d1, h_sg, h_tr, h_pres):
-        assert client.get("/api/finance/dashboard", headers=non_adm).status_code == 403
-        assert client.get("/api/finance/payments", headers=non_adm).status_code == 403
+    # Step 3: Paiements & Trésorerie visible by Admin, Président, Vice-Président, and SG ONLY!
+    for allowed_fin in (h_vp, h_pres, h_sg):
+        assert client.get("/api/finance/dashboard", headers=allowed_fin).status_code == 200
+        assert client.get("/api/finance/payments", headers=allowed_fin).status_code == 200
+    # Other non-admin roles (Dancer, DT, etc.) get 403 on /api/finance/*
+    for non_fin in (h_d1, h_dt):
+        assert client.get("/api/finance/dashboard", headers=non_fin).status_code == 403
+        assert client.get("/api/finance/payments", headers=non_fin).status_code == 403
 
     # Admin (Toussaint MATETA) records & confirms dancer's payment -> license FCD/BR/KIN/... issued + PDF + QR + mobile card!
     r_pay = client.post("/api/finance/payments", headers=h_vp, json={

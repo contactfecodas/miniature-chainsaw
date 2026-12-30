@@ -13,7 +13,15 @@ from backend.config import GENERATED_PDFS_DIR, settings
 from backend.database import get_db
 from backend.models import AuditLog, Expense, LicenseApplication, MemberProfile, Payment, User
 from backend.schemas import ExpenseCreateRequest, PaymentCreateRequest, PaymentValidationRequest
-from backend.security import get_current_user, normalize_phone, require_admin, require_roles, require_write_access
+from backend.security import (
+    get_current_user,
+    normalize_phone,
+    require_admin,
+    require_roles,
+    require_treasury_manager,
+    require_treasury_viewer,
+    require_write_access,
+)
 from backend.seed import get_setting
 from backend.services.notifications import notify_member
 from backend.services.pdf_generator import generate_finance_report_pdf, generate_receipt_pdf, generate_rib_pdf
@@ -155,7 +163,7 @@ def download_official_rib_pdf(db: Session = Depends(get_db)):
 
 @router.get("/dashboard")
 def finance_dashboard(
-    user: User = Depends(require_admin),
+    user: User = Depends(require_treasury_viewer),
     db: Session = Depends(get_db),
 ):
     return _compute_summary(db)
@@ -165,7 +173,7 @@ def finance_dashboard(
 def list_payments(
     status_filter: Optional[str] = None,
     payment_type: Optional[str] = None,
-    user: User = Depends(require_admin),
+    user: User = Depends(require_treasury_viewer),
     db: Session = Depends(get_db),
 ):
     query = db.query(Payment).options(joinedload(Payment.profile))
@@ -181,7 +189,7 @@ def list_payments(
 def create_payment(
     payload: PaymentCreateRequest,
     request: Request,
-    user: User = Depends(require_admin),
+    user: User = Depends(require_treasury_manager),
     db: Session = Depends(get_db),
 ):
     target_profile = user.profile
@@ -247,7 +255,7 @@ def create_payment(
 async def upload_payment_proof(
     payment_id: int,
     file: UploadFile = File(...),
-    user: User = Depends(require_admin),
+    user: User = Depends(require_treasury_manager),
     db: Session = Depends(get_db),
 ):
     p = db.query(Payment).options(joinedload(Payment.profile)).filter(Payment.id == payment_id).first()
@@ -266,7 +274,7 @@ def validate_payment(
     payment_id: int,
     payload: PaymentValidationRequest,
     request: Request,
-    user: User = Depends(require_admin),
+    user: User = Depends(require_treasury_manager),
     db: Session = Depends(get_db),
 ):
     p = (
@@ -314,7 +322,7 @@ def validate_payment(
 @router.get("/payments/{payment_id}/receipt")
 def download_receipt(
     payment_id: int,
-    user: User = Depends(require_admin),
+    user: User = Depends(require_treasury_viewer),
     db: Session = Depends(get_db),
 ):
     p = db.query(Payment).options(joinedload(Payment.profile)).filter(Payment.id == payment_id).first()
@@ -332,7 +340,7 @@ def download_receipt(
 
 @router.get("/expenses")
 def list_expenses(
-    user: User = Depends(require_admin),
+    user: User = Depends(require_treasury_viewer),
     db: Session = Depends(get_db),
 ):
     items = db.query(Expense).order_by(Expense.expense_date.desc()).all()
@@ -356,7 +364,7 @@ def list_expenses(
 def create_expense(
     payload: ExpenseCreateRequest,
     request: Request,
-    user: User = Depends(require_admin),
+    user: User = Depends(require_treasury_manager),
     db: Session = Depends(get_db),
 ):
     e = Expense(
@@ -388,7 +396,7 @@ def create_expense(
 
 @router.get("/export/csv")
 def export_finance_csv(
-    user: User = Depends(require_admin),
+    user: User = Depends(require_treasury_viewer),
     db: Session = Depends(get_db),
 ):
     payments = db.query(Payment).options(joinedload(Payment.profile)).order_by(Payment.created_at.desc()).all()
@@ -418,7 +426,7 @@ def export_finance_csv(
 
 @router.get("/export/excel")
 def export_finance_excel(
-    user: User = Depends(require_admin),
+    user: User = Depends(require_treasury_viewer),
     db: Session = Depends(get_db),
 ):
     summary = _compute_summary(db)
@@ -462,7 +470,7 @@ def export_finance_excel(
 
 @router.get("/export/pdf")
 def export_finance_pdf(
-    user: User = Depends(require_admin),
+    user: User = Depends(require_treasury_viewer),
     db: Session = Depends(get_db),
 ):
     summary = _compute_summary(db)
