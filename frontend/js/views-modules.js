@@ -1185,7 +1185,7 @@ window.ViewsModules = {
                           <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardStepDecision(${m.id}, 'card-step2', 'approve', '${esc(m.full_name)}')">✓ Valider Carte (Étape 2)</button>
                           <button class="btn btn-danger btn-sm" onclick="ViewsModules.memberCardStepDecision(${m.id}, 'card-step2', 'reject', '${esc(m.full_name)}')">✗ Refuser</button>
                         ` : ''}
-                        ${permissions.can_validate_member_cards && !['president', 'vice_president'].includes(m.role) && ['president', 'vice_president', 'admin_systeme'].includes(user.role) ? `
+                        ${permissions.can_validate_member_cards && !['president', 'vice_president'].includes(m.role) && (permissions.is_admin || ['president', 'vice_president', 'secretaire_general', 'directeur_technique', 'admin_systeme'].includes(user.role)) ? `
                           <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, 'validate', '${esc(m.full_name)}')">✓ Valider Carte</button>
                           <button class="btn btn-danger btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, '${m.license_status === 'approved' ? 'invalidate' : 'refuse'}', '${esc(m.full_name)}')">✗ ${m.license_status === 'approved' ? 'Invalider' : 'Refuser'} Carte</button>
                         ` : ''}

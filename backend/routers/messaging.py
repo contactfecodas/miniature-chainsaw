@@ -178,8 +178,8 @@ def list_notification_outbox(
     is_write = user.access_mode != "read_only"
     is_top = user.role in ("president", "vice_president")
     can_val_lic = is_write and (is_top or bool(user.can_validate_licenses))
-    can_val_step2 = is_write and (is_top or (user.role == "secretaire_general" and bool(user.validator_approved)))
-    can_val_cards = is_write and (is_top or bool(user.can_validate_member_cards))
+    can_val_step2 = is_write and (is_top or (user.role in ("secretaire_general", "directeur_technique") and bool(user.validator_approved)))
+    can_val_cards = is_write and (is_top or bool(user.can_validate_member_cards) or (user.role in ("secretaire_general", "directeur_technique") and bool(user.validator_approved)))
 
     # Preload related license applications, accounts & member cards referenced in outbox so validators get direct Valider/Refuser buttons
     lic_ids, acc_ids, card_pids = set(), set(), set()

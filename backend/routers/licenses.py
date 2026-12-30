@@ -1070,10 +1070,17 @@ def validate_or_invalidate_member_card(
                 detail="La carte du Secrétaire Général (SG) et de son Adjoint doit être validée exclusivement par le Président ou le Vice-Président.",
             )
     else:
-        if not (is_pres_or_vp or is_sys_admin or bool(user.can_validate_member_cards)):
+        is_core_service_validator = (
+            is_pres_or_vp
+            or is_sys_admin
+            or bool(getattr(user, "is_admin", False))
+            or bool(user.can_validate_member_cards)
+            or (bool(user.validator_approved) and user.role in ("secretaire_general", "directeur_technique"))
+        )
+        if not is_core_service_validator:
             raise HTTPException(
                 status_code=403,
-                detail="Droit refusé : le Président ou le Vice-Président doit vous attribuer le droit de validation des cartes de membre.",
+                detail="Droit refusé : la validation des cartes de service est réservée au SG, au Président, au Vice-Président, au Directeur Technique ou aux validateurs habilités.",
             )
 
     now = datetime.now(timezone.utc)
@@ -1140,12 +1147,12 @@ def validate_step2(
     payload: ValidationDecisionRequest,
     request: Request,
     user: User = Depends(require_roles(
-        "president", "vice_president", "secretaire_general",
+        "president", "vice_president", "secretaire_general", "directeur_technique",
         write_required=True, validator_required=True,
     )),
     db: Session = Depends(get_db),
 ):
-    """Step 2 confirmation: President, Vice-President, or SG -> triggers payment notification (Email/WhatsApp) to dancer."""
+    """Step 2 confirmation: SG, President, Vice-President, or Directeur Technique -> triggers payment notification (Email/WhatsApp) to dancer."""
     app = (
         db.query(LicenseApplication)
         .options(
@@ -1380,7 +1387,8 @@ def get_my_mobile_card(user: User = Depends(get_current_user), db: Session = Dep
         "card_validation_status": profile.card_validation_status,
         "card_workflow_type": wf_type,
         "card_validation_stage_label": stage_label,
-        "card_code": card_code if can_download else ("PAIEMENT REQUIS" if is_athlete else "EN COURS DE VALIDATION"),
+        "oblique_watermark": is_athlete and (not can_download),
+        "card_code": card_code if can_download else "EN COURS DE VALIDATION",
         "license_number": profile.license_number if can_download else None,
         "official_matricule": profile.official_matricule if can_download else None,
         "license_status": profile.license_status,

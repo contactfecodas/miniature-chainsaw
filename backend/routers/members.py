@@ -411,7 +411,6 @@ def _apply_member_visibility_scope(query, user: User):
 
     if user.role in (
         "entraineur", "coach_national", "coach_adjoint",
-        "directeur_technique", "directeur_technique_adjoint",
         "staff_technique", "staff_medical", "juge",
     ):
         return query.filter(
@@ -420,9 +419,10 @@ def _apply_member_visibility_scope(query, user: User):
 
     if user.role in (
         "secretaire_general", "secretaire_general_adjoint",
+        "directeur_technique", "directeur_technique_adjoint",
         "tresorier", "observateur", "interprete",
     ):
-        # Can see athletes, DT, coaches, medical, assistants, SG — NEVER President or Vice-President
+        # Can see athletes, DT, coaches, medical, assistants, service cards — NEVER President or Vice-President
         return query.join(User, MemberProfile.user_id == User.id).filter(
             ~User.role.in_(["president", "vice_president"])
         )
@@ -444,7 +444,7 @@ def _can_view_profile(user: User, target: MemberProfile) -> bool:
             return (not my_league) or (target.league_name == my_league)
         return False
     target_role = target.user.role if target.user else "danseur"
-    if user.role in ("secretaire_general", "secretaire_general_adjoint", "tresorier", "observateur", "interprete"):
+    if user.role in ("secretaire_general", "secretaire_general_adjoint", "directeur_technique", "directeur_technique_adjoint", "tresorier", "observateur", "interprete"):
         return target_role not in ("president", "vice_president")
     if user.role in ("president_ligue", "secretaire_ligue", "dt_ligue"):
         my_league = user.profile.league_name if user.profile else None
@@ -1018,7 +1018,7 @@ def approve_validator(
             "president_ligue", "dt_ligue", "coach_national",
         )
         default_val_cards = final_role in (
-            "president", "vice_president", "secretaire_general", "president_ligue",
+            "president", "vice_president", "secretaire_general", "directeur_technique", "president_ligue",
         )
         target.can_validate_licenses = payload.can_validate_licenses if payload.can_validate_licenses is not None else default_val_lic
         target.can_validate_member_cards = payload.can_validate_member_cards if payload.can_validate_member_cards is not None else default_val_cards

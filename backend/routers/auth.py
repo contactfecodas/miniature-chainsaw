@@ -60,7 +60,7 @@ def serialize_user_session(user: User, db: Session) -> dict:
     can_val_cards = is_write and (
         is_top_lead
         or bool(user.can_validate_member_cards)
-        or user.role in ("secretaire_general", "secretaire_general_adjoint", "president_ligue")
+        or user.role in ("secretaire_general", "secretaire_general_adjoint", "directeur_technique", "president_ligue")
     )
     is_validator_ok = is_top_lead or bool(user.validator_approved) or can_val_licenses or can_val_cards
 
@@ -92,7 +92,7 @@ def serialize_user_session(user: User, db: Session) -> dict:
             "coach_national", "entraineur", "coach_adjoint",
         ),
         "can_validate_step1": can_val_licenses,
-        "can_validate_step2": is_write and is_validator_ok and (is_admin or user.role in ("president", "vice_president", "secretaire_general")),
+        "can_validate_step2": is_write and is_validator_ok and (is_admin or user.role in ("president", "vice_president", "secretaire_general", "directeur_technique")),
         "can_confirm_payment": is_write and (is_admin or user.role in ("president", "vice_president")),
         "can_validate_coach": can_val_licenses,
         "can_validate_dt": can_val_licenses,

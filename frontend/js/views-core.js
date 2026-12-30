@@ -716,11 +716,15 @@ window.ViewsCore = {
             </div>
 
             <div class="license-visual" style="position:relative;overflow:hidden;">
-              ${((isOfficialMember && profile.card_validation_status !== 'approved') || (isDancerOnly && profile.license_status !== 'approved')) ? `
+              ${isDancerOnly && profile.license_status !== 'approved' ? `
+                <div style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%) rotate(-26deg);width:145%;padding:10px 0;background:linear-gradient(90deg,rgba(153,27,27,0.95),rgba(214,40,57,0.96),rgba(153,27,27,0.95));border-top:2.5px solid #FDE68A;border-bottom:2.5px solid #FDE68A;text-align:center;z-index:12;box-shadow:0 4px 20px rgba(0,0,0,0.5);pointer-events:none;">
+                  <span style="color:#FFFFFF;font-weight:900;font-size:0.86rem;letter-spacing:2.6px;text-transform:uppercase;white-space:nowrap;">EN COURS DE VALIDATION</span>
+                </div>
+              ` : (isOfficialMember && profile.card_validation_status !== 'approved' ? `
                 <div style="position:absolute;top:0;bottom:0;left:50%;transform:translateX(-50%);width:48px;background:linear-gradient(180deg,rgba(214,40,57,0.94),rgba(153,27,27,0.96));border-left:2px solid #FDE68A;border-right:2px solid #FDE68A;display:flex;align-items:center;justify-content:center;z-index:10;box-shadow:0 0 18px rgba(0,0,0,0.45);pointer-events:none;">
                   <span style="writing-mode:vertical-rl;transform:rotate(180deg);color:#FFFFFF;font-weight:900;font-size:0.78rem;letter-spacing:2.2px;text-transform:uppercase;white-space:nowrap;">EN COURS DE VALIDATION</span>
                 </div>
-              ` : ''}
+              ` : '')}
               <img src="/static/icons/fecodas-stamp-light.png" alt="Cachet FECODAS" style="position:absolute;right:12px;bottom:10px;width:74px;height:74px;opacity:0.85;pointer-events:none;" />
               <div style="font-size:0.65rem;color:#FDE68A;font-weight:800;letter-spacing:0.5px;border-bottom:1px solid rgba(255,255,255,0.16);padding-bottom:6px;margin-bottom:10px;">
                 RÉPUBLIQUE DÉMOCRATIQUE DU CONGO • MINISTÈRE DES SPORTS ET LOISIRS
@@ -1372,9 +1376,9 @@ window.ViewsCore = {
         <div class="card">
           <div class="card-header">
             <div>
-              <div class="card-title">Circuit Officiel de Validation des Licences &amp; Cartes (Validité 1 an)</div>
+              <div class="card-title">Circuit Officiel de Validation des Licences &amp; Cartes de Service (Validité 1 an)</div>
               <div class="card-subtitle">
-                <b>1ère validation : En Province → Président de la Ligue | À Kinshasa → Directeur Technique</b> → <b>2ème validation : SG / Président National / Vice-Président National</b> → <b>Paiement &amp; Licence</b>
+                <b>Validateurs autorisés : SG, Président, Vice-Président ou Directeur Technique</b> (et Président de Ligue en province) → <b>Paiement</b> → <b>Licence active (sans barre oblique)</b>
               </div>
             </div>
             ${permissions.can_write ? `<button class="btn btn-gold" id="btn-new-license-app">+ Nouvelle demande de licence ${new Date().getFullYear()}</button>` : ''}
@@ -1854,11 +1858,15 @@ window.ViewsCore = {
 
       <div style="max-width:460px;margin:0 auto;">
         <div class="license-visual" id="mobile-wallet-card" style="padding:20px;box-shadow:var(--shadow-lg);position:relative;overflow:hidden;">
-          ${!canDownload ? `
+          ${!canDownload ? (isPaymentLocked || !isOfficial ? `
+            <div style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%) rotate(-28deg);width:150%;padding:13px 0;background:linear-gradient(90deg,rgba(153,27,27,0.96),rgba(214,40,57,0.97),rgba(153,27,27,0.96));border-top:3px solid #FDE68A;border-bottom:3px solid #FDE68A;text-align:center;z-index:12;box-shadow:0 6px 24px rgba(0,0,0,0.58);pointer-events:none;">
+              <span style="color:#FFFFFF;font-weight:900;font-size:1rem;letter-spacing:3px;text-transform:uppercase;white-space:nowrap;">EN COURS DE VALIDATION</span>
+            </div>
+          ` : `
             <div style="position:absolute;top:0;bottom:0;left:50%;transform:translateX(-50%);width:56px;background:linear-gradient(180deg,rgba(214,40,57,0.95),rgba(153,27,27,0.97));border-left:2.5px solid #FDE68A;border-right:2.5px solid #FDE68A;display:flex;align-items:center;justify-content:center;z-index:12;box-shadow:0 0 24px rgba(0,0,0,0.55);pointer-events:none;">
               <span style="writing-mode:vertical-rl;transform:rotate(180deg);color:#FFFFFF;font-weight:900;font-size:0.95rem;letter-spacing:3px;text-transform:uppercase;white-space:nowrap;">EN COURS DE VALIDATION</span>
             </div>
-          ` : ''}
+          `) : ''}
           <div style="text-align:center;border-bottom:1px solid rgba(255,255,255,0.22);padding-bottom:8px;margin-bottom:10px;">
             <div style="font-size:0.7rem;color:#FDE68A;font-weight:800;letter-spacing:0.7px;">${esc(countryHeader)}</div>
             <div style="font-size:0.66rem;color:#FFFFFF;font-weight:700;letter-spacing:0.5px;margin-top:1px;">${esc(ministryHeader)}</div>

@@ -66,7 +66,7 @@ NO_CACHE_HEADERS = {
 
 @app.get("/api/health")
 def health_check():
-    return {"status": "ok", "app": settings.APP_NAME, "version": "1.25.0"}
+    return {"status": "ok", "app": settings.APP_NAME, "version": "1.26.0"}
 
 
 @app.get("/manifest.json")

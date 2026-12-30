@@ -306,10 +306,12 @@ def test_cards_ministry_header_validity_rules_and_league_validation(client):
     assert "Ligue de Lubumbashi (Haut-Katanga)" in catalog["leagues"]
     assert "Artiste" in catalog["categories"]["danseur"]["sub_categories"]
 
-    # BEFORE PAYMENT: Dancer/Artiste CANNOT download license PDF or active QR!
+    # BEFORE PAYMENT: Dancer/Artiste CANNOT download license PDF or active QR -> oblique bar "EN COURS DE VALIDATION"!
     unpaid_card = client.get("/api/licenses/my-card", headers=h_dl).json()
     assert unpaid_card["can_download_license"] is False
     assert unpaid_card["payment_required"] is True
+    assert unpaid_card["oblique_watermark"] is True
+    assert unpaid_card["card_code"] == "EN COURS DE VALIDATION"
     assert unpaid_card["pdf_url"] is None
     assert unpaid_card["qr_data_uri"] is None
     assert unpaid_card["function"] == "Artiste"
@@ -399,17 +401,14 @@ def test_cards_ministry_header_validity_rules_and_league_validation(client):
     assert client.put(f"/api/members/{dl_pid}", headers=h_pl, json={"level": "Interdit"}).status_code == 403
     assert client.put(f"/api/members/{dl_pid}", headers=h_tr, json={"level": "Interdit"}).status_code == 403
 
-    # President/VP grants & revokes granular validation rights (licenses & member cards) to DT
+    # SG, President, VP, and DT can ALL validate/invalidate service & member cards; non-validators (Treasurer) get 403!
     dt_uid = client.get("/api/members/me", headers=h_dt).json()["user_id"]
-    # Before card right granted -> DT cannot validate/invalidate member cards (403)
-    assert client.post(f"/api/licenses/member/{dl_pid}/card-decision", headers=h_dt, json={"decision": "invalidate"}).status_code == 403
-    # VP grants card validation right to DT -> DT can invalidate & re-validate the card!
-    r_gr = client.put(f"/api/members/users/{dt_uid}/rights", headers=h_vp, json={"can_validate_member_cards": True})
-    assert r_gr.status_code == 200 and r_gr.json()["can_validate_member_cards"] is True
+    assert client.post(f"/api/licenses/member/{dl_pid}/card-decision", headers=h_tr, json={"decision": "invalidate"}).status_code == 403
+    assert client.post(f"/api/licenses/member/{dl_pid}/card-decision", headers=h_sg, json={"decision": "validate"}).status_code == 200
     assert client.post(f"/api/licenses/member/{dl_pid}/card-decision", headers=h_dt, json={"decision": "invalidate", "comment": "Test suspension"}).status_code == 200
     lic_lub = r_conf.json()["issued_license_number"]
     assert client.get(f"/api/licenses/verify/{urllib.parse.quote(lic_lub, safe='')}").json()["valid"] is False
-    # Re-validate card -> active again
+    # Re-validate card by DT -> active again
     assert client.post(f"/api/licenses/member/{dl_pid}/card-decision", headers=h_dt, json={"decision": "validate"}).status_code == 200
     assert client.get(f"/api/licenses/verify/{urllib.parse.quote(lic_lub, safe='')}").json()["valid"] is True
 
