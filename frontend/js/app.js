@@ -45,6 +45,10 @@ async function renderApp() {
     const token = decodeURIComponent(hash.slice('direct-validate/'.length));
     return ViewsCore.renderDirectValidate(root, token);
   }
+  if (hash.startsWith('reset-password/')) {
+    const token = decodeURIComponent(hash.slice('reset-password/'.length));
+    return ViewsCore.renderResetPassword(root, token);
+  }
   if (hash === 'public-calendar') {
     root.innerHTML = `
       <div style="background:var(--navy);color:#FFF;padding:16px 24px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">

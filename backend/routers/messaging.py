@@ -8,6 +8,7 @@ from backend.models import (
     AuditLog,
     Discipline,
     EventRegistration,
+    LicenseApplication,
     MemberProfile,
     MessageBroadcast,
     NotificationLog,
@@ -174,8 +175,82 @@ def list_notification_outbox(
     if channel:
         query = query.filter(NotificationLog.channel == channel)
     logs = query.order_by(NotificationLog.created_at.desc()).limit(min(limit, 100)).all()
-    return [
-        {
+    is_write = user.access_mode != "read_only"
+    is_top = user.role in ("president", "vice_president")
+    can_val_lic = is_write and (is_top or bool(user.can_validate_licenses))
+    can_val_step2 = is_write and (is_top or (user.role == "secretaire_general" and bool(user.validator_approved)))
+    can_val_cards = is_write and (is_top or bool(user.can_validate_member_cards))
+
+    # Preload related license applications & accounts referenced in outbox so validators get direct Valider/Refuser buttons
+    lic_ids, acc_ids = set(), set()
+    for lg in logs:
+        rel = lg.related_entity or ""
+        if rel.startswith("license:") and rel.split(":", 1)[1].isdigit():
+            lic_ids.add(int(rel.split(":", 1)[1]))
+        elif rel.startswith("account:") and rel.split(":", 1)[1].isdigit():
+            acc_ids.add(int(rel.split(":", 1)[1]))
+
+    lic_map = {}
+    if lic_ids:
+        for a in (
+            db.query(LicenseApplication)
+            .options(joinedload(LicenseApplication.profile))
+            .filter(LicenseApplication.id.in_(lic_ids))
+            .all()
+        ):
+            lic_map[a.id] = a
+
+    acc_map = {}
+    if acc_ids:
+        for u in (
+            db.query(User)
+            .options(joinedload(User.profile))
+            .filter(User.id.in_(acc_ids))
+            .all()
+        ):
+            acc_map[u.id] = u
+
+    result = []
+    for lg in logs:
+        action_ctx = None
+        rel = lg.related_entity or ""
+        if rel.startswith("license:") and rel.split(":", 1)[1].isdigit():
+            app = lic_map.get(int(rel.split(":", 1)[1]))
+            if app:
+                m_name = f"{app.profile.first_name} {app.profile.last_name}".strip() if app.profile else f"Dossier #{app.id}"
+                if app.status in ("pending_step1", "pending_coach", "pending_dt") and can_val_lic:
+                    action_ctx = {
+                        "type": "license_step1",
+                        "target_id": app.id,
+                        "profile_id": app.profile_id,
+                        "status": app.status,
+                        "member_name": m_name,
+                        "label": "Validation Licence (Étape 1)",
+                    }
+                elif app.status in ("pending_step2", "pending_president", "pending_sg") and can_val_step2:
+                    action_ctx = {
+                        "type": "license_step2",
+                        "target_id": app.id,
+                        "profile_id": app.profile_id,
+                        "status": app.status,
+                        "member_name": m_name,
+                        "label": "Validation Licence (Étape 2 — Nationale)",
+                    }
+        elif rel.startswith("account:") and rel.split(":", 1)[1].isdigit():
+            target_u = acc_map.get(int(rel.split(":", 1)[1]))
+            if target_u and target_u.account_status == "pending_approval" and (is_top or can_val_cards):
+                m_name = f"{target_u.profile.first_name} {target_u.profile.last_name}".strip() if target_u.profile else (target_u.email or target_u.phone)
+                action_ctx = {
+                    "type": "official_account",
+                    "target_id": target_u.id,
+                    "profile_id": target_u.profile.id if target_u.profile else None,
+                    "requested_role": target_u.requested_role or target_u.role,
+                    "status": target_u.account_status,
+                    "member_name": m_name,
+                    "label": f"Validation Compte / Carte Membre ({target_u.requested_role or target_u.role})",
+                }
+
+        result.append({
             "id": lg.id,
             "channel": lg.channel,
             "recipient_name": lg.recipient_name,
@@ -186,7 +261,7 @@ def list_notification_outbox(
             "action_url": lg.action_url,
             "status": lg.status,
             "related_entity": lg.related_entity,
+            "action_context": action_ctx,
             "created_at": lg.created_at.isoformat() if lg.created_at else None,
-        }
-        for lg in logs
-    ]
+        })
+    return result

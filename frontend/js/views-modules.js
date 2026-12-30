@@ -1176,9 +1176,8 @@ window.ViewsModules = {
                           <button class="btn btn-outline btn-sm" onclick="ViewsModules.openEditMemberModal(${m.id})">✏️ Modifier</button>
                         ` : ''}
                         ${permissions.can_validate_member_cards && !['president', 'vice_president'].includes(m.role) ? `
-                          <button class="btn ${m.license_status === 'approved' ? 'btn-danger' : 'btn-success'} btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, '${m.license_status === 'approved' ? 'invalidate' : 'validate'}')">
-                            ${m.license_status === 'approved' ? '✗ Invalider Carte' : '✓ Valider Carte'}
-                          </button>
+                          <button class="btn btn-success btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, 'validate', '${esc(m.full_name)}')">✓ Valider Carte</button>
+                          <button class="btn btn-danger btn-sm" onclick="ViewsModules.memberCardDecision(${m.id}, '${m.license_status === 'approved' ? 'invalidate' : 'refuse'}', '${esc(m.full_name)}')">✗ ${m.license_status === 'approved' ? 'Invalider' : 'Refuser'} Carte</button>
                         ` : ''}
                         ${permissions.can_admin ? `
                           <button class="btn btn-outline btn-sm" onclick='ViewsModules.openRoleModal(${JSON.stringify({
@@ -1360,22 +1359,43 @@ window.ViewsModules = {
     };
   },
 
-  async memberCardDecision(profileId, decision) {
-    const label = decision === 'validate' ? 'Commentaire de validation de la carte de membre (optionnel) :' : 'Motif d\'invalidation / révocation de la carte de membre :';
-    const comment = prompt(label);
-    if (comment === null) return;
-    try {
-      await API.request(`/api/licenses/member/${profileId}/card-decision`, {
-        method: 'POST',
-        body: JSON.stringify({ decision, comment: comment || null })
-      });
-      showToast(decision === 'validate' ? 'Carte de membre validée !' : 'Carte de membre invalidée !', 'success');
-      const cur = window.AppState.currentRoute;
-      if (cur === 'rights') this.renderRightsManager(document.getElementById('page-content'));
-      else this.renderMembers(document.getElementById('page-content'));
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
+  memberCardDecision(profileId, decision, memberName = '') {
+    const isValidate = decision === 'validate';
+    const isRefuse = decision === 'refuse';
+    openModal(`
+      <div class="card-header">
+        <div class="card-title">${isValidate ? '✓ Valider la Carte de Membre' : (isRefuse ? '✗ Refuser la Carte de Membre' : '✗ Invalider la Carte de Membre')}${memberName ? ' — ' + esc(memberName) : ''}</div>
+        <button class="btn btn-outline btn-sm" onclick="closeModal()">✕</button>
+      </div>
+      <form id="card-dec-form">
+        <div class="form-group">
+          <label class="form-label">${isValidate ? 'Observation (optionnel)' : 'Raison / Motif du refus ou de l\'invalidation * (envoyé au demandeur par Email/WhatsApp)'}</label>
+          <textarea class="form-control" name="comment" ${isValidate ? '' : 'required'} placeholder="${isValidate ? 'Ex: Dossier conforme...' : 'Expliquez clairement la raison pour aviser le demandeur...'}"></textarea>
+        </div>
+        <button class="btn ${isValidate ? 'btn-success' : 'btn-danger'} btn-block" type="submit">
+          ${isValidate ? '✓ Confirmer la validation de la carte' : '✗ Confirmer &amp; Aviser le demandeur'}
+        </button>
+      </form>
+    `);
+    document.getElementById('card-dec-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const comment = (new FormData(e.target).get('comment') || '').trim();
+      if (!isValidate && !comment) return showToast('Veuillez indiquer la raison du refus pour aviser le demandeur.', 'error');
+      try {
+        await API.request(`/api/licenses/member/${profileId}/card-decision`, {
+          method: 'POST',
+          body: JSON.stringify({ decision, comment: comment || null })
+        });
+        closeModal();
+        showToast(isValidate ? 'Carte de membre validée et membre avisé !' : 'Refus / Invalidation enregistré et motif envoyé au membre.', 'success');
+        const cur = window.AppState.currentRoute;
+        if (cur === 'rights') this.renderRightsManager(document.getElementById('page-content'));
+        else if (cur === 'messaging') this.renderMessaging(document.getElementById('page-content'));
+        else this.renderMembers(document.getElementById('page-content'));
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    };
   },
 
   async openEditMemberModal(profileId) {
@@ -1547,10 +1567,10 @@ window.ViewsModules = {
                       <td style="white-space:nowrap;">
                         ${statusBadge(it.license_status)}
                         ${!isTop ? `
-                          <button class="btn btn-sm ${it.license_status === 'approved' ? 'btn-danger' : 'btn-royal'}" style="margin-left:4px;"
-                            onclick="ViewsModules.memberCardDecision(${it.profile_id}, '${it.license_status === 'approved' ? 'invalidate' : 'validate'}')">
-                            ${it.license_status === 'approved' ? 'Invalider' : 'Valider'}
-                          </button>
+                          <button class="btn btn-sm btn-success" style="margin-left:4px;"
+                            onclick="ViewsModules.memberCardDecision(${it.profile_id}, 'validate', '${esc(it.full_name)}')">✓ Valider</button>
+                          <button class="btn btn-sm btn-danger" style="margin-left:2px;"
+                            onclick="ViewsModules.memberCardDecision(${it.profile_id}, '${it.license_status === 'approved' ? 'invalidate' : 'refuse'}', '${esc(it.full_name)}')">✗ ${it.license_status === 'approved' ? 'Invalider' : 'Refuser'}</button>
                         ` : ''}
                       </td>
                     </tr>
@@ -1585,16 +1605,48 @@ window.ViewsModules = {
     }
   },
 
-  async approveOfficialAccount(userId, role, approved) {
+  async approveOfficialAccount(userId, role, approved, memberName = '') {
+    if (!approved) {
+      openModal(`
+        <div class="card-header">
+          <div class="card-title">✗ Refuser la demande de compte / carte${memberName ? ' — ' + esc(memberName) : ''}</div>
+          <button class="btn btn-outline btn-sm" onclick="closeModal()">✕</button>
+        </div>
+        <form id="refuse-acc-form">
+          <div class="form-group">
+            <label class="form-label">Raison du refus * (obligatoire — sera envoyée au demandeur par Email/WhatsApp)</label>
+            <textarea class="form-control" name="comment" required placeholder="Ex: Pièce manquante, fonction non reconnue, ligue incorrecte..."></textarea>
+          </div>
+          <button class="btn btn-danger btn-block" type="submit">✗ Confirmer le refus &amp; Aviser le demandeur</button>
+        </form>
+      `);
+      document.getElementById('refuse-acc-form').onsubmit = async (e) => {
+        e.preventDefault();
+        const comment = (new FormData(e.target).get('comment') || '').trim();
+        if (!comment) return showToast('Indiquez la raison du refus.', 'error');
+        try {
+          await API.request(`/api/members/users/${userId}/approve-account`, {
+            method: 'POST',
+            body: JSON.stringify({ approved: false, role, comment })
+          });
+          closeModal();
+          showToast('Demande refusée et motif envoyé au demandeur (Email / WhatsApp).', 'success');
+          if (window.AppState.currentRoute === 'messaging') this.renderMessaging(document.getElementById('page-content'));
+          else this.renderMembers(document.getElementById('page-content'));
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      };
+      return;
+    }
     try {
       const res = await API.request(`/api/members/users/${userId}/approve-account`, {
         method: 'POST',
-        body: JSON.stringify({ approved, role })
+        body: JSON.stringify({ approved: true, role })
       });
-      showToast(approved
-        ? `Compte officiel validé (${res.role})${res.official_matricule ? ' • Matricule ' + res.official_matricule : ''} ! Confirmation envoyée.`
-        : 'Demande de compte officiel refusée.', 'success');
-      this.renderMembers(document.getElementById('page-content'));
+      showToast(`Compte officiel & carte validés (${res.role})${res.official_matricule ? ' • Matricule ' + res.official_matricule : ''} ! Confirmation envoyée.`, 'success');
+      if (window.AppState.currentRoute === 'messaging') this.renderMessaging(document.getElementById('page-content'));
+      else this.renderMembers(document.getElementById('page-content'));
     } catch (err) {
       showToast(err.message, 'error');
     }
@@ -1700,9 +1752,21 @@ window.ViewsModules = {
                 <span style="font-size:0.74rem;color:var(--muted);">${fmtDateTime(n.created_at)} • ${esc(n.status)}</span>
               </div>
               <div style="font-size:0.83rem;color:#334155;margin-top:6px;white-space:pre-line;">${esc(n.body)}</div>
-              <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;">
-                ${n.whatsapp_link ? `<a class="btn btn-success btn-sm" href="${esc(n.whatsapp_link)}" target="_blank">Ouvrir dans WhatsApp</a>` : ''}
-                ${n.action_url ? `<a class="btn btn-gold btn-sm" href="${esc(n.action_url)}">Ouvrir le lien d'action sécurisé</a>` : ''}
+              <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;align-items:center;">
+                ${n.action_context && n.action_context.type === 'license_step1' ? `
+                  <button class="btn btn-success btn-sm" onclick="ViewsCore.openDecisionModal(${n.action_context.target_id}, 'validate-step1', 'Valider la licence #${n.action_context.target_id} — ${esc(n.action_context.member_name)}', 'approve')">✓ Valider la Licence</button>
+                  <button class="btn btn-danger btn-sm" onclick="ViewsCore.openDecisionModal(${n.action_context.target_id}, 'validate-step1', 'Refuser la licence #${n.action_context.target_id} — ${esc(n.action_context.member_name)}', 'reject')">✗ Refuser (avec motif)</button>
+                ` : ''}
+                ${n.action_context && n.action_context.type === 'license_step2' ? `
+                  <button class="btn btn-success btn-sm" onclick="ViewsCore.openDecisionModal(${n.action_context.target_id}, 'validate-step2', 'Valider la licence #${n.action_context.target_id} — ${esc(n.action_context.member_name)}', 'approve')">✓ Valider la Licence</button>
+                  <button class="btn btn-danger btn-sm" onclick="ViewsCore.openDecisionModal(${n.action_context.target_id}, 'validate-step2', 'Refuser la licence #${n.action_context.target_id} — ${esc(n.action_context.member_name)}', 'reject')">✗ Refuser (avec motif)</button>
+                ` : ''}
+                ${n.action_context && n.action_context.type === 'official_account' ? `
+                  <button class="btn btn-success btn-sm" onclick="ViewsModules.approveOfficialAccount(${n.action_context.target_id}, '${esc(n.action_context.requested_role)}', true, '${esc(n.action_context.member_name)}')">✓ Valider Compte &amp; Carte Membre</button>
+                  <button class="btn btn-danger btn-sm" onclick="ViewsModules.approveOfficialAccount(${n.action_context.target_id}, '${esc(n.action_context.requested_role)}', false, '${esc(n.action_context.member_name)}')">✗ Refuser (avec motif)</button>
+                ` : ''}
+                ${n.whatsapp_link ? `<a class="btn btn-outline btn-sm" href="${esc(n.whatsapp_link)}" target="_blank">💬 Ouvrir WhatsApp</a>` : ''}
+                ${n.action_url ? `<a class="btn btn-gold btn-sm" href="${esc(n.action_url)}">🔗 Ouvrir le lien</a>` : ''}
               </div>
             </div>
           `).join('') || '<p class="card-subtitle">Aucune notification enregistrée.</p>'}

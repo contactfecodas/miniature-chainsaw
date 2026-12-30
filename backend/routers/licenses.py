@@ -746,14 +746,23 @@ def validate_or_invalidate_member_card(
             ensure_official_matricule(db, profile)
         action = "MEMBER_CARD_VALIDATED"
         msg = f"Bonjour {profile.first_name}, votre carte officielle de membre FECODAS a été VALIDÉE par {_actor_label(user)}. {payload.comment or ''}".strip()
+        subj = "[FECODAS] Validation de votre carte de membre"
+    elif payload.decision == "refuse":
+        reason = (payload.comment or "Demande de carte non conforme.").strip()
+        profile.license_status = "rejected"
+        action = "MEMBER_CARD_REFUSED"
+        msg = f"Bonjour {profile.first_name}, votre demande de carte de membre FECODAS a été REFUSÉE par {_actor_label(user)}.\nMotif du refus : {reason}"
+        subj = "[FECODAS] Refus de votre demande de carte de membre — Motif"
     else:
+        reason = (payload.comment or "Décision fédérale").strip()
         profile.license_status = "revoked"
         action = "MEMBER_CARD_INVALIDATED"
-        msg = f"Bonjour {profile.first_name}, votre carte de membre FECODAS a été INVALIDÉE / SUSPENDUE par {_actor_label(user)}. Motif : {payload.comment or 'Décision fédérale'}"
+        msg = f"Bonjour {profile.first_name}, votre carte de membre FECODAS a été INVALIDÉE / SUSPENDUE par {_actor_label(user)}.\nMotif : {reason}"
+        subj = "[FECODAS] Invalidation de votre carte de membre"
 
     notify_member(
         db, profile,
-        "[FECODAS] Validation de votre carte de membre" if payload.decision == "validate" else "[FECODAS] Invalidation de votre carte de membre",
+        subj,
         msg,
         related_entity=f"member_card:{profile.id}",
     )

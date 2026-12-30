@@ -1,6 +1,20 @@
 // Core Views: Authentication (Email / Phone OTP / Google), Dashboard, Profile Registration, Licenses & Direct Validation
 
 window.ViewsCore = {
+  // Password policy helper: >= 8 chars, 1 lowercase, 1 uppercase, 1 digit, 1 special char
+  validatePasswordPolicy(pw) {
+    if (!pw || pw.length < 8) return 'Le mot de passe doit contenir au moins 8 caractères.';
+    if (!/[a-z]/.test(pw)) return 'Le mot de passe doit contenir au moins une lettre minuscule (a-z).';
+    if (!/[A-Z]/.test(pw)) return 'Le mot de passe doit contenir au moins une lettre majuscule (A-Z).';
+    if (!/[0-9]/.test(pw)) return 'Le mot de passe doit contenir au moins un chiffre (0-9).';
+    if (!/[^A-Za-z0-9]/.test(pw)) return 'Le mot de passe doit contenir au moins un caractère spécial (ex: ! @ # $ % & *).';
+    return null;
+  },
+
+  passwordPolicyHintHtml() {
+    return `<div style="font-size:0.74rem;color:var(--muted);margin-top:4px;">🔒 Règle : min. <b>8 caractères</b>, <b>1 minuscule</b>, <b>1 majuscule</b>, <b>1 chiffre</b> et <b>1 caractère spécial</b> (ex: <code>!@#$%&amp;*</code>).</div>`;
+  },
+
   // ---------------------------------------------------------------------------
   // 1. AUTHENTICATION VIEW (Email/Phone + Password, Phone OTP, Google, Register)
   // ---------------------------------------------------------------------------
@@ -30,8 +44,11 @@ window.ViewsCore = {
                 <input class="form-control" name="identifier" required placeholder="ex: danseur@fecodas.cd ou +243815551100" />
               </div>
               <div class="form-group">
-                <label class="form-label">Mot de passe</label>
-                <input class="form-control" type="password" name="password" required placeholder="••••••••" />
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <label class="form-label" style="margin-bottom:0;">Mot de passe</label>
+                  <button type="button" id="btn-forgot-password" style="background:none;border:none;color:var(--royal);font-size:0.78rem;font-weight:700;cursor:pointer;padding:2px 0;">Mot de passe oublié ?</button>
+                </div>
+                <input class="form-control" type="password" name="password" required placeholder="••••••••" style="margin-top:6px;" />
               </div>
               <button class="btn btn-primary btn-block" type="submit">Se connecter</button>
             </form>
@@ -63,8 +80,9 @@ window.ViewsCore = {
                 <input class="form-control" id="pwsetup-code" placeholder="123456" />
               </div>
               <div class="form-group">
-                <label class="form-label">Choisissez votre mot de passe personnel (min. 8 caractères) *</label>
+                <label class="form-label">Choisissez votre mot de passe personnel *</label>
                 <input class="form-control" type="password" id="pwsetup-new1" minlength="8" placeholder="••••••••" />
+                ${this.passwordPolicyHintHtml()}
               </div>
               <div class="form-group">
                 <label class="form-label">Confirmez votre mot de passe *</label>
@@ -168,8 +186,9 @@ window.ViewsCore = {
                 </div>
               </div>
               <div class="form-group">
-                <label class="form-label">Mot de passe (min. 6 caractères) *</label>
-                <input class="form-control" type="password" name="password" minlength="6" required />
+                <label class="form-label">Mot de passe sécurisé *</label>
+                <input class="form-control" type="password" name="password" minlength="8" required placeholder="Ex: Fecodas2026!" />
+                ${this.passwordPolicyHintHtml()}
               </div>
               <button class="btn btn-gold btn-block" type="submit">Créer mon compte FECODAS</button>
             </form>
@@ -207,6 +226,10 @@ window.ViewsCore = {
         });
       };
     });
+
+    // Forgot password link
+    const btnForgot = document.getElementById('btn-forgot-password');
+    if (btnForgot) btnForgot.onclick = () => this.openForgotPasswordModal();
 
     // Email/Phone Login
     document.getElementById('login-form').onsubmit = async (e) => {
@@ -393,6 +416,8 @@ window.ViewsCore = {
       if (!email && !phone) {
         return showToast('Veuillez indiquer au moins un email OU un numéro de téléphone.', 'error');
       }
+      const pwErr = this.validatePasswordPolicy(fd.get('password'));
+      if (pwErr) return showToast(pwErr, 'error');
       const cat = fd.get('profile_category');
       try {
         const res = await API.request('/api/auth/register', {
@@ -447,7 +472,8 @@ window.ViewsCore = {
       const code = document.getElementById('pwsetup-code').value.trim();
       const pw1 = document.getElementById('pwsetup-new1').value;
       const pw2 = document.getElementById('pwsetup-new2').value;
-      if (pw1.length < 8) return showToast('Le mot de passe doit contenir au moins 8 caractères.', 'error');
+      const pwErr = this.validatePasswordPolicy(pw1);
+      if (pwErr) return showToast(pwErr, 'error');
       if (pw1 !== pw2) return showToast('Les deux mots de passe ne correspondent pas.', 'error');
       try {
         const res = await API.request('/api/auth/setup-password/confirm', {
@@ -462,6 +488,111 @@ window.ViewsCore = {
         showToast(err.message, 'error');
       }
     };
+  },
+
+  openForgotPasswordModal() {
+    openModal(`
+      <div class="card-header">
+        <div>
+          <div class="card-title">🔑 Mot de passe oublié</div>
+          <div class="card-subtitle">Recevez un lien sécurisé pour réinitialiser votre mot de passe</div>
+        </div>
+        <button class="btn btn-outline btn-sm" onclick="closeModal()">✕</button>
+      </div>
+      <form id="forgot-pw-form">
+        <div class="form-group">
+          <label class="form-label">Votre Email ou Numéro de téléphone *</label>
+          <input class="form-control" name="identifier" required placeholder="ex: nom@gmail.com ou +243..." />
+        </div>
+        <button class="btn btn-primary btn-block" type="submit">Envoyer le lien de réinitialisation</button>
+      </form>
+      <div id="forgot-pw-result" style="margin-top:12px;"></div>
+    `);
+    document.getElementById('forgot-pw-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const box = document.getElementById('forgot-pw-result');
+      try {
+        const res = await API.request('/api/auth/forgot-password', {
+          method: 'POST',
+          body: JSON.stringify({ identifier: fd.get('identifier') })
+        });
+        box.innerHTML = `
+          <div class="alert alert-success" style="font-size:0.84rem;">
+            ✓ ${esc(res.message)}
+            ${res.reset_link ? `<div style="margin-top:8px;"><a class="btn btn-gold btn-sm" href="${esc(res.reset_link)}" onclick="closeModal()">🔗 Ouvrir le lien de réinitialisation</a></div>` : ''}
+            ${res.whatsapp_link ? `<div style="margin-top:6px;"><a class="btn btn-success btn-sm" href="${esc(res.whatsapp_link)}" target="_blank">💬 Recevoir / Ouvrir sur WhatsApp</a></div>` : ''}
+          </div>
+        `;
+      } catch (err) {
+        box.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`;
+      }
+    };
+  },
+
+  async renderResetPassword(root, token) {
+    root.innerHTML = `<div class="auth-wrapper"><div class="auth-card">Vérification du lien de réinitialisation...</div></div>`;
+    try {
+      const info = await API.request(`/api/auth/reset-password/${encodeURIComponent(token)}`);
+      root.innerHTML = `
+        <div class="auth-wrapper">
+          <div class="auth-card" style="max-width:460px;">
+            <div class="auth-header">
+              <img src="/static/icons/fecodas-logo.svg" alt="FECODAS" />
+              <div style="font-size:0.74rem;font-weight:800;color:var(--navy);margin-top:6px;">RÉPUBLIQUE DÉMOCRATIQUE DU CONGO</div>
+              <div style="font-size:0.7rem;font-weight:700;color:var(--royal);margin-bottom:4px;">MINISTÈRE DES SPORTS ET LOISIRS</div>
+              <h1>Nouveau mot de passe</h1>
+              <p>Compte : <b>${esc(info.account_name)}</b></p>
+            </div>
+            <form id="reset-pw-confirm-form">
+              <div class="form-group">
+                <label class="form-label">Nouveau mot de passe *</label>
+                <input class="form-control" type="password" name="new_password" minlength="8" required placeholder="••••••••" />
+                ${this.passwordPolicyHintHtml()}
+              </div>
+              <div class="form-group">
+                <label class="form-label">Confirmer le nouveau mot de passe *</label>
+                <input class="form-control" type="password" name="confirm_password" minlength="8" required placeholder="••••••••" />
+              </div>
+              <button class="btn btn-primary btn-block" type="submit">Réinitialiser mon mot de passe &amp; Me connecter</button>
+            </form>
+            <div style="text-align:center;margin-top:12px;">
+              <a href="#/login" style="font-size:0.82rem;color:var(--royal);font-weight:700;">← Retour à la connexion</a>
+            </div>
+          </div>
+        </div>
+      `;
+      document.getElementById('reset-pw-confirm-form').onsubmit = async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const pw1 = fd.get('new_password');
+        const pw2 = fd.get('confirm_password');
+        const err = this.validatePasswordPolicy(pw1);
+        if (err) return showToast(err, 'error');
+        if (pw1 !== pw2) return showToast('Les deux mots de passe ne correspondent pas.', 'error');
+        try {
+          const res = await API.request('/api/auth/reset-password', {
+            method: 'POST',
+            body: JSON.stringify({ token, new_password: pw1 })
+          });
+          API.setToken(res.access_token);
+          window.AppState.session = res;
+          showToast('Mot de passe réinitialisé avec succès ! Bienvenue.', 'success');
+          window.navigate('dashboard');
+        } catch (ex) {
+          showToast(ex.message, 'error');
+        }
+      };
+    } catch (err) {
+      root.innerHTML = `
+        <div class="auth-wrapper">
+          <div class="auth-card">
+            <div class="alert alert-danger">${esc(err.message)}</div>
+            <a href="#/login" class="btn btn-primary btn-block">Retour à la connexion</a>
+          </div>
+        </div>
+      `;
+    }
   },
 
   // ---------------------------------------------------------------------------
@@ -1086,8 +1217,9 @@ window.ViewsCore = {
           </div>
         ` : `<div class="alert">Choisissez votre propre mot de passe secret (au moins 8 caractères). Il remplacera le mot de passe temporaire.</div>`}
         <div class="form-group">
-          <label class="form-label">Nouveau mot de passe personnel (min. 8 caractères) *</label>
+          <label class="form-label">Nouveau mot de passe personnel *</label>
           <input class="form-control" type="password" name="new_password" minlength="8" required />
+          ${this.passwordPolicyHintHtml()}
         </div>
         <div class="form-group">
           <label class="form-label">Confirmez le nouveau mot de passe *</label>
@@ -1101,6 +1233,8 @@ window.ViewsCore = {
       const fd = new FormData(e.target);
       const pw1 = fd.get('new_password');
       const pw2 = fd.get('confirm_password');
+      const pwErr = this.validatePasswordPolicy(pw1);
+      if (pwErr) return showToast(pwErr, 'error');
       if (pw1 !== pw2) return showToast('Les deux mots de passe ne correspondent pas.', 'error');
       try {
         await API.request('/api/auth/change-password', {
@@ -1213,14 +1347,18 @@ window.ViewsCore = {
                   ${a.has_id_scan && ['president','vice_president','secretaire_general','secretaire_general_adjoint','directeur_technique','directeur_technique_adjoint'].includes(user.role)
                     ? `<a class="btn btn-outline btn-sm" href="${API.downloadUrl('/api/members/' + a.profile_id + '/id-document')}" target="_blank">🪪 Voir pièce ID chiffrée</a>` : ''}
 
-                  ${permissions.can_validate_step1 && isStep1Pending
-                    ? `<button class="btn btn-royal btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'validate-step1', 'Étape 1 — Province : Président de la Ligue | Kinshasa : Directeur Technique')">✓ Valider / Refuser (Étape 1)</button>` : ''}
+                  ${permissions.can_validate_step1 && isStep1Pending ? `
+                    <button class="btn btn-success btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'validate-step1', 'Étape 1 — Valider la licence #${a.id} (${esc(a.member_name)})', 'approve')">✓ Valider la Licence (Étape 1)</button>
+                    <button class="btn btn-danger btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'validate-step1', 'Étape 1 — Refuser la licence #${a.id} (${esc(a.member_name)})', 'reject')">✗ Refuser (avec motif)</button>
+                  ` : ''}
 
                   ${permissions.can_invalidate_licenses && a.status === 'approved'
                     ? `<button class="btn btn-danger btn-sm" onclick="ViewsCore.invalidateLicense(${a.id})">✗ Invalider / Révoquer Licence</button>` : ''}
 
-                  ${permissions.can_validate_step2 && isStep2Pending
-                    ? `<button class="btn btn-gold btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'validate-step2', 'Étape 2 — Confirmation Président / Vice-Président / SG (Envoi lien paiement)')">★ Valider Étape 2 &amp; Demander Paiement</button>` : ''}
+                  ${permissions.can_validate_step2 && isStep2Pending ? `
+                    <button class="btn btn-success btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'validate-step2', 'Étape 2 — Valider la licence #${a.id} (${esc(a.member_name)})', 'approve')">✓ Valider la Licence (Étape 2)</button>
+                    <button class="btn btn-danger btn-sm" onclick="ViewsCore.openDecisionModal(${a.id}, 'validate-step2', 'Étape 2 — Refuser la licence #${a.id} (${esc(a.member_name)})', 'reject')">✗ Refuser (avec motif)</button>
+                  ` : ''}
 
                   ${isAwaitPay && a.profile_id === profile.id
                     ? `<button class="btn btn-primary btn-sm" onclick="navigate('finance')">💳 Payer ma licence maintenant (${a.license_fee_usd || 35}$)</button>` : ''}
@@ -1347,7 +1485,8 @@ window.ViewsCore = {
     }
   },
 
-  openDecisionModal(appId, endpoint, title) {
+  openDecisionModal(appId, endpoint, title, defaultDecision = 'approve', onDone = null) {
+    const isRejectInit = defaultDecision === 'reject';
     openModal(`
       <div class="card-header">
         <div class="card-title">${esc(title)}</div>
@@ -1356,29 +1495,60 @@ window.ViewsCore = {
       <form id="val-dec-form">
         <div class="form-group">
           <label class="form-label">Décision *</label>
-          <select class="form-control" name="decision">
-            <option value="approve">✓ Approuver / Valider</option>
-            <option value="reject">✗ Refuser / Demander correction</option>
+          <select class="form-control" name="decision" id="val-dec-sel">
+            <option value="approve" ${!isRejectInit ? 'selected' : ''}>✓ Valider / Accepter</option>
+            <option value="reject" ${isRejectInit ? 'selected' : ''}>✗ Refuser (notifier le demandeur avec le motif)</option>
           </select>
         </div>
         <div class="form-group">
-          <label class="form-label">Commentaire / Observation (horodaté dans l'audit)</label>
-          <textarea class="form-control" name="comment" placeholder="Observation technique, conformité ou motif de refus..."></textarea>
+          <label class="form-label" id="val-comment-lbl">${isRejectInit ? 'Raison / Motif du refus * (obligatoire — envoyé au demandeur par Email/WhatsApp)' : 'Commentaire / Observation (optionnel, horodaté dans l\'audit)'}</label>
+          <textarea class="form-control" name="comment" id="val-comment-in" ${isRejectInit ? 'required' : ''} placeholder="${isRejectInit ? 'Expliquez clairement la raison du refus pour aviser le demandeur...' : 'Observation technique ou administrative...'}"></textarea>
         </div>
-        <button class="btn btn-primary btn-block" type="submit">Confirmer la décision</button>
+        <button class="btn ${isRejectInit ? 'btn-danger' : 'btn-success'} btn-block" id="val-dec-submit" type="submit">
+          ${isRejectInit ? '✗ Confirmer le refus &amp; Aviser le demandeur' : '✓ Confirmer la validation'}
+        </button>
       </form>
     `);
+    const sel = document.getElementById('val-dec-sel');
+    const lbl = document.getElementById('val-comment-lbl');
+    const inp = document.getElementById('val-comment-in');
+    const btn = document.getElementById('val-dec-submit');
+    sel.onchange = () => {
+      const rej = sel.value === 'reject';
+      inp.required = rej;
+      lbl.textContent = rej
+        ? 'Raison / Motif du refus * (obligatoire — envoyé au demandeur par Email/WhatsApp)'
+        : 'Commentaire / Observation (optionnel, horodaté dans l\'audit)';
+      inp.placeholder = rej
+        ? 'Expliquez clairement la raison du refus pour aviser le demandeur...'
+        : 'Observation technique ou administrative...';
+      btn.className = `btn ${rej ? 'btn-danger' : 'btn-success'} btn-block`;
+      btn.textContent = rej ? '✗ Confirmer le refus & Aviser le demandeur' : '✓ Confirmer la validation';
+    };
     document.getElementById('val-dec-form').onsubmit = async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
+      const decision = fd.get('decision');
+      const comment = (fd.get('comment') || '').trim();
+      if (decision === 'reject' && !comment) {
+        return showToast('Veuillez indiquer la raison du refus pour aviser le demandeur.', 'error');
+      }
       try {
         const res = await API.request(`/api/licenses/${appId}/${endpoint}`, {
           method: 'POST',
-          body: JSON.stringify({ decision: fd.get('decision'), comment: fd.get('comment') || null })
+          body: JSON.stringify({ decision, comment: comment || null })
         });
         closeModal();
-        showToast(res.license_number ? `Licence émise : ${res.license_number} !` : 'Décision enregistrée et notifications envoyées.', 'success');
-        this.renderLicenses(document.getElementById('page-content'));
+        showToast(
+          decision === 'reject'
+            ? 'Demande refusée et motif envoyé au demandeur (Email / WhatsApp).'
+            : (res.license_number ? `Licence émise : ${res.license_number} !` : 'Validation enregistrée et notifications envoyées !'),
+          'success'
+        );
+        if (typeof onDone === 'function') onDone();
+        else if (window.AppState.currentRoute === 'messaging') ViewsModules.renderMessaging(document.getElementById('page-content'));
+        else if (window.AppState.currentRoute === 'dashboard') this.renderDashboard(document.getElementById('page-content'));
+        else this.renderLicenses(document.getElementById('page-content'));
       } catch (err) {
         showToast(err.message, 'error');
       }

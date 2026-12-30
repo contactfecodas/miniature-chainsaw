@@ -10,9 +10,11 @@ from backend.config import settings
 from backend.database import get_db
 from backend.models import AuditLog, MemberProfile, User
 from backend.schemas import (
+    ForgotPasswordRequest,
     GoogleAuthRequest,
     LoginRequest,
     PasswordChangeRequest,
+    PasswordResetConfirm,
     PasswordSetupConfirm,
     PasswordSetupRequest,
     PhoneOtpRequest,
@@ -21,6 +23,8 @@ from backend.schemas import (
 )
 from backend.security import (
     create_access_token,
+    create_password_reset_token,
+    decode_password_reset_token,
     get_current_user,
     hash_password,
     normalize_email,
@@ -566,3 +570,108 @@ def change_my_password(
     ))
     db.commit()
     return {"message": "Votre mot de passe personnel a été enregistré avec succès.", "must_change_password": False}
+
+
+@router.post("/forgot-password")
+def forgot_password(payload: ForgotPasswordRequest, request: Request, db: Session = Depends(get_db)):
+    """Sends a secure password reset link (Email and/or WhatsApp) valid for 1 hour."""
+    user = _find_user_by_identifier(db, payload.identifier)
+    if not user or not user.is_active:
+        raise HTTPException(
+            status_code=404,
+            detail="Aucun compte FECODAS trouvé pour cet email ou numéro de téléphone.",
+        )
+
+    token = create_password_reset_token(user.id, payload.identifier.strip(), expires_minutes=60)
+    reset_url = f"{settings.APP_BASE_URL}/#/reset-password/{token}"
+    full_name = f"{user.profile.first_name} {user.profile.last_name}".strip() if user.profile else (user.email or user.phone)
+
+    msg = (
+        f"Bonjour {full_name},\n\n"
+        f"Vous avez demandé la réinitialisation de votre mot de passe sur le portail FECODAS.\n"
+        f"Cliquez sur ce lien sécurisé (valable 1 heure) pour choisir un nouveau mot de passe :\n"
+        f"{reset_url}\n\n"
+        f"Si vous n'êtes pas à l'origine de cette demande, ignorez simplement ce message."
+    )
+    wa_link = None
+    if user.email:
+        send_email_notification(
+            db, user.email,
+            "[FECODAS] Lien de réinitialisation de votre mot de passe",
+            msg,
+            recipient_name=full_name,
+            action_url=reset_url,
+            related_entity=f"pw_reset:{user.id}",
+        )
+    if user.phone:
+        wa_log = send_whatsapp_notification(
+            db, user.phone, msg,
+            recipient_name=full_name,
+            subject="Réinitialisation mot de passe FECODAS",
+            action_url=reset_url,
+            related_entity=f"pw_reset:{user.id}",
+        )
+        if wa_log:
+            wa_link = wa_log.whatsapp_link
+
+    db.add(AuditLog(
+        actor_user_id=user.id,
+        actor_name=full_name,
+        actor_role=user.role,
+        action="PASSWORD_RESET_REQUESTED",
+        target_type="user",
+        target_id=str(user.id),
+        details=f"Lien de réinitialisation demandé pour {user.email or user.phone}.",
+        ip_address=request.client.host if request.client else None,
+    ))
+    db.commit()
+
+    resp = {
+        "message": "Un lien sécurisé de réinitialisation de mot de passe a été envoyé par Email et/ou WhatsApp (valable 1 heure).",
+        "account_name": full_name,
+        "whatsapp_link": wa_link,
+    }
+    if not settings.SMTP_HOST:
+        # Expose direct link when SMTP server is not configured (local/test mode)
+        resp["reset_link"] = reset_url
+        resp["reset_token"] = token
+    return resp
+
+
+@router.get("/reset-password/{token}")
+def verify_reset_password_token(token: str, db: Session = Depends(get_db)):
+    data = decode_password_reset_token(token)
+    user = db.query(User).filter(User.id == int(data["sub"])).first()
+    if not user or not user.is_active:
+        raise HTTPException(status_code=404, detail="Compte introuvable ou désactivé.")
+    full_name = f"{user.profile.first_name} {user.profile.last_name}".strip() if user.profile else (user.email or user.phone)
+    return {"valid": True, "account_name": full_name, "identifier": data.get("identifier", "")}
+
+
+@router.post("/reset-password")
+def confirm_reset_password(payload: PasswordResetConfirm, request: Request, db: Session = Depends(get_db)):
+    data = decode_password_reset_token(payload.token)
+    user = db.query(User).filter(User.id == int(data["sub"])).first()
+    if not user or not user.is_active:
+        raise HTTPException(status_code=404, detail="Compte introuvable ou désactivé.")
+
+    user.password_hash = hash_password(payload.new_password)
+    user.must_change_password = False
+    user.last_login_at = datetime.now(timezone.utc)
+
+    actor_name = f"{user.profile.first_name} {user.profile.last_name}".strip() if user.profile else (user.email or user.phone)
+    db.add(AuditLog(
+        actor_user_id=user.id,
+        actor_name=actor_name,
+        actor_role=user.role,
+        action="PASSWORD_RESET_COMPLETED",
+        target_type="user",
+        target_id=str(user.id),
+        details=f"Mot de passe réinitialisé via lien sécurisé par {actor_name}.",
+        ip_address=request.client.host if request.client else None,
+    ))
+    db.commit()
+    db.refresh(user)
+
+    access_token = create_access_token(user.id, user.role, user.access_mode)
+    return {"access_token": access_token, "token_type": "bearer", **serialize_user_session(user, db)}

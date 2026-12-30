@@ -1,6 +1,22 @@
+import re
 from datetime import date, datetime
 from typing import List, Optional
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+
+def validate_strong_password(pw: str) -> str:
+    """Enforces FECODAS password policy: >= 8 chars, 1 lowercase, 1 uppercase, 1 digit, 1 special char."""
+    if not pw or len(pw) < 8:
+        raise ValueError("Le mot de passe doit contenir au moins 8 caractères.")
+    if not re.search(r"[a-z]", pw):
+        raise ValueError("Le mot de passe doit contenir au moins une lettre minuscule (a-z).")
+    if not re.search(r"[A-Z]", pw):
+        raise ValueError("Le mot de passe doit contenir au moins une lettre majuscule (A-Z).")
+    if not re.search(r"[0-9]", pw):
+        raise ValueError("Le mot de passe doit contenir au moins un chiffre (0-9).")
+    if not re.search(r"[^A-Za-z0-9]", pw):
+        raise ValueError("Le mot de passe doit contenir au moins un caractère spécial (ex: ! @ # $ % & *).")
+    return pw
 
 
 # ------------------------------------------------------------------------------
@@ -9,7 +25,7 @@ from pydantic import BaseModel, Field, model_validator
 class RegisterRequest(BaseModel):
     email: Optional[str] = None
     phone: Optional[str] = None
-    password: str = Field(..., min_length=6)
+    password: str = Field(..., min_length=8)
     first_name: str = Field(..., min_length=1)
     last_name: str = Field(..., min_length=1)
     profile_category: str = Field(default="danseur")  # danseur | staff_technique | staff_medical | direction
@@ -17,6 +33,11 @@ class RegisterRequest(BaseModel):
     requested_role: Optional[str] = None  # For official registrations awaiting President/VP approval
     league_name: Optional[str] = None  # Ex: Ligue de Kinshasa, Ligue de Lubumbashi...
     preferred_language: str = Field(default="fr")
+
+    @field_validator("password")
+    @classmethod
+    def check_password_strength(cls, v: str) -> str:
+        return validate_strong_password(v)
 
     @model_validator(mode="after")
     def require_email_or_phone(self):
@@ -50,6 +71,11 @@ class PasswordChangeRequest(BaseModel):
     current_password: Optional[str] = None
     new_password: str = Field(..., min_length=8)
 
+    @field_validator("new_password")
+    @classmethod
+    def check_new_pw(cls, v: str) -> str:
+        return validate_strong_password(v)
+
 
 class PasswordSetupRequest(BaseModel):
     identifier: str = Field(..., min_length=3, description="Email ou numéro de téléphone")
@@ -59,6 +85,25 @@ class PasswordSetupConfirm(BaseModel):
     identifier: str = Field(..., min_length=3)
     code: str = Field(..., min_length=4)
     new_password: str = Field(..., min_length=8)
+
+    @field_validator("new_password")
+    @classmethod
+    def check_setup_pw(cls, v: str) -> str:
+        return validate_strong_password(v)
+
+
+class ForgotPasswordRequest(BaseModel):
+    identifier: str = Field(..., min_length=3, description="Email ou numéro de téléphone")
+
+
+class PasswordResetConfirm(BaseModel):
+    token: str = Field(..., min_length=10)
+    new_password: str = Field(..., min_length=8)
+
+    @field_validator("new_password")
+    @classmethod
+    def check_reset_pw(cls, v: str) -> str:
+        return validate_strong_password(v)
 
 
 # ------------------------------------------------------------------------------
@@ -127,7 +172,7 @@ class MemberRightsUpdateRequest(BaseModel):
 
 
 class CardValidationRequest(BaseModel):
-    decision: str = Field(..., pattern="^(validate|invalidate)$")
+    decision: str = Field(..., pattern="^(validate|invalidate|refuse)$")
     comment: Optional[str] = None
 
 
